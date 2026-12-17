@@ -21,7 +21,7 @@ O resultado é um APK debug para instalar e experimentar. Ele não precisa de Py
 - Nome curto Gart e ícone próprio com um G estilizado.
 - Busca web em tempo real acionada para perguntas de atualidade e preço, via ferramenta Browser Search da Groq com o modelo GPT-OSS 20B. Os resultados dependem das páginas encontradas e podem mudar.
 - Preferência de nome guardada localmente para personalizar as respostas.
-- Tela Google para preparar e-mail e abrir o Gmail/app de e-mail, onde o usuário escolhe uma conta e revisa antes de tocar em Enviar. O Gart não lê a caixa de entrada.
+- Tela Google para pedir ao Gart um rascunho a partir de uma descrição e abrir o Gmail/app de e-mail; o usuário escolhe uma das contas configuradas e revisa antes de tocar em Enviar. O Gart não lê a caixa de entrada.
 - Diagnóstico de autenticação da Groq acessível no topo do chat, com o teste da chave sempre visível.
 - O chat pode criar lembretes locais por pedido explícito, usando chamada de ferramenta do modelo; exige título, data futura e horário.
 - As chamadas para criar um lembrete usam o modelo GPT-OSS 20B com tool calling da Groq, e o evento fica salvo apenas no aparelho.
