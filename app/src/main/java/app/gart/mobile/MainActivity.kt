@@ -41,13 +41,17 @@ class MainActivity : Activity() {
     private lateinit var root: LinearLayout
     private lateinit var chatPage: LinearLayout
     private lateinit var agendaPage: LinearLayout
+    private lateinit var googlePage: LinearLayout
     private lateinit var chatLines: LinearLayout
     private lateinit var chatScroll: ScrollView
     private lateinit var keyStatus: TextView
     private lateinit var messageField: EditText
+    private lateinit var chatNav: Button
+    private lateinit var agendaNav: Button
+    private lateinit var googleNav: Button
     private var apiKey = ""
     private lateinit var messages: JSONArray
-    private val systemPrompt = "Você é o GART, um assistente prestativo. Responda em português, com clareza e sem enrolar. Você pode criar lembretes na agenda local quando o usuário pedir explicitamente. Só crie se souber o título, a data e o horário; se faltar algum, pergunte antes. Nunca diga que criou se a ferramenta não confirmar."
+    private val systemPrompt = "Você é o Gart, um assistente prestativo. Responda em português, com clareza e sem enrolar. Você pode criar lembretes na agenda local quando o usuário pedir explicitamente. Só crie se souber o título, a data e o horário; se faltar algum, pergunte antes. Nunca diga que criou se a ferramenta não confirmar. Quando receber resultados de busca, cite links e compare exatamente a mesma versão do produto, incluindo frete e data da consulta; não invente preços nem disponibilidade."
     private var sending = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -69,19 +73,28 @@ class MainActivity : Activity() {
         root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(10), dp(18), dp(12)); setBackgroundColor(bg) }
         val toolbar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val brand = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        brand.addView(label("GART", 23f, Color.rgb(30, 35, 45), true))
+        brand.addView(label("Gart", 23f, Color.rgb(30, 35, 45), true))
         brand.addView(label("Seu espaço de conversa", 12f, Color.rgb(111, 119, 132), false))
         toolbar.addView(brand, LinearLayout.LayoutParams(0, -2, 1f))
-        toolbar.addView(button("Agenda") { showPage(agendaPage); refreshAgenda() }, LinearLayout.LayoutParams(dp(92), dp(42)))
+        toolbar.addView(button("Preferências") { showPreferencesDialog() }, LinearLayout.LayoutParams(dp(112), dp(42)))
         root.addView(toolbar, LinearLayout.LayoutParams(-1, dp(54)))
         val tabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(8), 0, dp(8)) }
-        tabs.addView(label("Chat", 14f, cyan, true).apply { setPadding(dp(14), dp(8), dp(14), dp(8)); background = rounded(panel, 14) }, LinearLayout.LayoutParams(-2, dp(38)))
-        tabs.addView(label("  Groq · GPT-OSS 20B", 13f, Color.rgb(111, 119, 132), false), LinearLayout.LayoutParams(0, -2, 1f))
+        tabs.addView(label("Groq · GPT-OSS 20B", 13f, Color.rgb(111, 119, 132), false), LinearLayout.LayoutParams(0, -2, 1f))
         root.addView(tabs)
         chatPage = buildChatPage()
         agendaPage = buildAgendaPage()
+        googlePage = buildGooglePage()
         root.addView(chatPage, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(agendaPage, LinearLayout.LayoutParams(-1, 0, 1f))
+        root.addView(googlePage, LinearLayout.LayoutParams(-1, 0, 1f))
+        val bottomNav = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; setPadding(0, dp(8), 0, 0) }
+        chatNav = navButton("Chat") { showPage(chatPage) }
+        agendaNav = navButton("Agenda") { showPage(agendaPage); refreshAgenda() }
+        googleNav = navButton("Google") { showPage(googlePage) }
+        bottomNav.addView(chatNav, LinearLayout.LayoutParams(0, dp(48), 1f))
+        bottomNav.addView(agendaNav, LinearLayout.LayoutParams(0, dp(48), 1f))
+        bottomNav.addView(googleNav, LinearLayout.LayoutParams(0, dp(48), 1f))
+        root.addView(bottomNav, LinearLayout.LayoutParams(-1, dp(56)))
         showPage(chatPage)
         setContentView(root)
         updateKeyStatus()
@@ -131,11 +144,39 @@ class MainActivity : Activity() {
         return page
     }
 
+    private fun buildGooglePage(): LinearLayout {
+        val page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
+        page.addView(label("Google", 23f, Color.rgb(36, 43, 56), true).apply { setPadding(dp(4), dp(12), 0, dp(4)) })
+        page.addView(label("Prepare um e-mail e escolha a conta no Gmail. O Gart não lê sua caixa de entrada.", 14f, Color.rgb(105, 113, 128), false).apply { setPadding(dp(4), 0, dp(4), dp(14)) })
+        val recipient = EditText(this).apply { hint = "Para (e-mail)"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS; singleLine = true }
+        val subject = EditText(this).apply { hint = "Assunto"; singleLine = true }
+        val body = EditText(this).apply { hint = "Escreva sua mensagem"; minLines = 7; gravity = Gravity.TOP; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES }
+        listOf(recipient, subject, body).forEach { field ->
+            field.setTextColor(Color.rgb(35, 41, 52)); field.setHintTextColor(Color.rgb(143, 150, 161)); field.background = rounded(panel, 16); field.setPadding(dp(14), dp(12), dp(14), dp(12))
+            val params = LinearLayout.LayoutParams(-1, if (field === body) 0 else -2, if (field === body) 1f else 0f); params.bottomMargin = dp(10); page.addView(field, params)
+        }
+        page.addView(accentButton("Abrir no Gmail") {
+            val address = recipient.text.toString().trim()
+            val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:"))
+                .putExtra(Intent.EXTRA_EMAIL, if (address.isBlank()) emptyArray<String>() else arrayOf(address))
+                .putExtra(Intent.EXTRA_SUBJECT, subject.text.toString())
+                .putExtra(Intent.EXTRA_TEXT, body.text.toString())
+            try { startActivity(Intent.createChooser(intent, "Escolha o app e a conta de e-mail")) }
+            catch (_: Exception) { AlertDialog.Builder(this).setMessage("Não encontrei um app de e-mail. Instale ou configure o Gmail e tente novamente.").setPositiveButton("OK", null).show() }
+        }, LinearLayout.LayoutParams(-1, dp(48)))
+        return page
+    }
+
     private lateinit var agendaRows: LinearLayout
 
     private fun showPage(page: LinearLayout) {
         chatPage.visibility = if (page === chatPage) View.VISIBLE else View.GONE
         agendaPage.visibility = if (page === agendaPage) View.VISIBLE else View.GONE
+        googlePage.visibility = if (page === googlePage) View.VISIBLE else View.GONE
+        chatNav.isSelected = page === chatPage
+        agendaNav.isSelected = page === agendaPage
+        googleNav.isSelected = page === googlePage
+        listOf(chatNav, agendaNav, googleNav).forEach { it.setTextColor(if (it.isSelected) Color.WHITE else Color.rgb(61, 69, 83)); it.background = rounded(if (it.isSelected) cyan else Color.rgb(238, 240, 245), 14) }
     }
 
     private fun sendMessage() {
@@ -160,7 +201,7 @@ class MainActivity : Activity() {
                 result = ""
                 repeat(3) {
                     if (completed) return@repeat
-                    val assistantMessage = groqChat(workingMessages)
+                    val assistantMessage = groqChat(workingMessages, shouldSearchWeb(prompt))
                     val calls = assistantMessage.optJSONArray("tool_calls")
                     if (calls == null || calls.length() == 0) {
                         result = assistantMessage.optString("content", "").ifBlank { actionConfirmation.ifBlank { "Pronto." } }
@@ -195,7 +236,7 @@ class MainActivity : Activity() {
         }.start()
     }
 
-    private fun groqChat(requestMessages: JSONArray): JSONObject {
+    private fun groqChat(requestMessages: JSONArray, searchWeb: Boolean): JSONObject {
         val reminderTool = JSONObject()
             .put("type", "function")
             .put("function", JSONObject()
@@ -208,10 +249,12 @@ class MainActivity : Activity() {
                         .put("date", JSONObject().put("type", "string").put("description", "Data local no formato AAAA-MM-DD"))
                         .put("time", JSONObject().put("type", "string").put("description", "Horário local no formato HH:mm")))
                     .put("required", JSONArray().put("title").put("date").put("time"))))
+        val tools = JSONArray().put(reminderTool)
+        if (searchWeb) tools.put(JSONObject().put("type", "browser_search"))
         val body = JSONObject()
             .put("model", "openai/gpt-oss-20b")
             .put("messages", requestMessages)
-            .put("tools", JSONArray().put(reminderTool))
+            .put("tools", tools)
             .put("tool_choice", "auto")
             .put("temperature", 0.4)
         val connection = (URL("https://api.groq.com/openai/v1/chat/completions").openConnection() as HttpURLConnection).apply {
@@ -225,6 +268,20 @@ class MainActivity : Activity() {
         val raw = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
         if (code !in 200..299) throw IllegalStateException(explainApiError(code, raw))
         return JSONObject(raw).getJSONArray("choices").getJSONObject(0).getJSONObject("message")
+    }
+
+    private fun shouldSearchWeb(text: String): Boolean {
+        val q = text.lowercase(Locale.ROOT)
+        return listOf("pesquise", "pesquisa", "pesquisar", "pesquise na internet", "pesquise na web", "preço", "precos", "preços", "comparar preço", "comparar preços", "compare preços", "mais barato", "cotação", "notícia", "noticias", "notícias", "hoje", "agora", "atualizado", "tempo real").any { q.contains(it) }
+    }
+
+    private fun showPreferencesDialog() {
+        val field = EditText(this).apply { hint = "Como prefere ser chamado? (opcional)"; setSingleLine(true); setText(SecureStore.read(this@MainActivity, "local_profile_name").orEmpty()) }
+        AlertDialog.Builder(this).setTitle("Preferências do Gart")
+            .setMessage("Esse nome fica salvo somente neste aparelho e ajuda a personalizar as respostas.")
+            .setView(field).setNegativeButton("Cancelar", null)
+            .setPositiveButton("Salvar") { _, _ -> SecureStore.write(this, "local_profile_name", field.text.toString().trim().take(40)) }
+            .show()
     }
 
     private fun createReminderFromTool(args: JSONObject): Pair<Boolean, String> {
@@ -351,7 +408,9 @@ class MainActivity : Activity() {
             .any { question.contains(it) }
         val now = System.currentTimeMillis()
         val localDate = SimpleDateFormat("EEEE, yyyy-MM-dd HH:mm", Locale("pt", "BR")).format(Date(now))
-        val basePrompt = "$systemPrompt\nData e hora atuais do aparelho: $localDate (${TimeZone.getDefault().id}). Para datas relativas como amanhã, use a data local do aparelho."
+        val profile = SecureStore.read(this, "local_profile_name").orEmpty().trim()
+        val personalization = if (profile.isBlank()) "" else "\nO usuário prefere ser chamado de $profile. Use isso com naturalidade, sem repetir em toda resposta."
+        val basePrompt = "$systemPrompt$personalization\nData e hora atuais do aparelho: $localDate (${TimeZone.getDefault().id}). Para datas relativas como amanhã, use a data local do aparelho."
         if (!asksAboutAgenda) return basePrompt
         val formatter = SimpleDateFormat("EEE, dd/MM 'às' HH:mm", Locale("pt", "BR"))
         val events = AgendaStore.all(this)
@@ -482,6 +541,10 @@ class MainActivity : Activity() {
         background = rounded(Color.rgb(238, 240, 245), 14)
         isAllCaps = false
         setOnClickListener { action() }
+    }
+
+    private fun navButton(text: String, action: () -> Unit): Button = button(text, action).apply {
+        isAllCaps = false; setTextSize(13f); setOnClickListener { action() }
     }
 
     private fun accentButton(text: String, action: () -> Unit): Button = button(text, action).apply {
