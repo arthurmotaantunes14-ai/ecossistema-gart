@@ -33,9 +33,9 @@ import java.util.Locale
 import java.util.UUID
 
 class MainActivity : Activity() {
-    private val bg = Color.rgb(11, 16, 27)
-    private val panel = Color.rgb(22, 31, 47)
-    private val cyan = Color.rgb(74, 222, 200)
+    private val bg = Color.rgb(247, 248, 250)
+    private val panel = Color.WHITE
+    private val cyan = Color.rgb(79, 70, 229)
     private lateinit var root: LinearLayout
     private lateinit var chatPage: LinearLayout
     private lateinit var agendaPage: LinearLayout
@@ -52,6 +52,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.statusBarColor = bg
         window.navigationBarColor = bg
+        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         createNotificationChannel()
         ReminderScheduler.restore(this)
         apiKey = SecureStore.read(this, "groq_api_key").orEmpty()
@@ -63,15 +64,17 @@ class MainActivity : Activity() {
     }
 
     private fun buildShell() {
-        root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(12), dp(16), dp(12)); setBackgroundColor(bg) }
-        val title = label("GART", 25f, cyan, true).apply { gravity = Gravity.CENTER_VERTICAL }
-        val subtitle = label("Seu assistente, sua agenda.", 13f, Color.rgb(161, 178, 197), false)
-        val brand = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(10), dp(14), dp(10)); background = rounded(panel, 18) }
-        brand.addView(title); brand.addView(subtitle)
-        root.addView(brand, LinearLayout.LayoutParams(-1, -2))
-        val tabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(10), 0, dp(8)) }
-        tabs.addView(button("Chat") { showPage(chatPage) }, LinearLayout.LayoutParams(0, dp(44), 1f))
-        tabs.addView(button("Agenda") { showPage(agendaPage); refreshAgenda() }, LinearLayout.LayoutParams(0, dp(44), 1f))
+        root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(10), dp(18), dp(12)); setBackgroundColor(bg) }
+        val toolbar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val brand = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        brand.addView(label("GART", 23f, Color.rgb(30, 35, 45), true))
+        brand.addView(label("Seu espaço de conversa", 12f, Color.rgb(111, 119, 132), false))
+        toolbar.addView(brand, LinearLayout.LayoutParams(0, -2, 1f))
+        toolbar.addView(button("Agenda") { showPage(agendaPage); refreshAgenda() }, LinearLayout.LayoutParams(dp(92), dp(42)))
+        root.addView(toolbar, LinearLayout.LayoutParams(-1, dp(54)))
+        val tabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(8), 0, dp(8)) }
+        tabs.addView(label("Chat", 14f, cyan, true).apply { setPadding(dp(14), dp(8), dp(14), dp(8)); background = rounded(panel, 14) }, LinearLayout.LayoutParams(-2, dp(38)))
+        tabs.addView(label("  Groq · GPT-OSS 20B", 13f, Color.rgb(111, 119, 132), false), LinearLayout.LayoutParams(0, -2, 1f))
         root.addView(tabs)
         chatPage = buildChatPage()
         agendaPage = buildAgendaPage()
@@ -85,22 +88,26 @@ class MainActivity : Activity() {
 
     private fun buildChatPage(): LinearLayout {
         val page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
-        val apiBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12), dp(4), dp(6), dp(4)); background = rounded(panel, 16) }
-        keyStatus = label("", 13f, Color.rgb(194, 211, 226), false)
-        apiBar.addView(keyStatus, LinearLayout.LayoutParams(0, dp(40), 1f))
-        apiBar.addView(button("API ⚙") { showApiKeyDialog() }, LinearLayout.LayoutParams(dp(86), dp(40)))
-        page.addView(apiBar, LinearLayout.LayoutParams(-1, dp(50)))
-        chatScroll = ScrollView(this).apply { clipToPadding = false }
-        chatLines = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(2), dp(10), dp(2), dp(10)) }
+        val apiBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(10), dp(6), dp(10), dp(6)); background = rounded(panel, 16) }
+        keyStatus = label("", 12f, Color.rgb(91, 99, 113), false)
+        apiBar.addView(keyStatus, LinearLayout.LayoutParams(0, dp(38), 1f))
+        apiBar.addView(button("Chave") { showApiKeyDialog() }, LinearLayout.LayoutParams(dp(78), dp(38)))
+        val testParams = LinearLayout.LayoutParams(dp(86), dp(38)); testParams.leftMargin = dp(6)
+        apiBar.addView(accentButton("Testar") { testApiConnection() }, testParams)
+        page.addView(apiBar, LinearLayout.LayoutParams(-1, dp(52)))
+        chatScroll = ScrollView(this).apply { clipToPadding = false; isFillViewport = true }
+        chatLines = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(2), dp(14), dp(2), dp(14)) }
         chatScroll.addView(chatLines)
         page.addView(chatScroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        val inputRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val inputRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(8), dp(5), dp(5), dp(5)); background = rounded(panel, 24) }
         messageField = EditText(this).apply {
-            hint = "Escreva para o GART…"; setSingleLine(true); setTextColor(Color.WHITE); setHintTextColor(Color.rgb(161, 178, 197)); background = rounded(panel, 16); setPadding(dp(14), 0, dp(14), 0)
+            hint = "Pergunte ao GART"; minLines = 1; maxLines = 4; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            setTextColor(Color.rgb(35, 41, 52)); setHintTextColor(Color.rgb(143, 150, 161)); background = null; setPadding(dp(8), dp(8), dp(8), dp(8))
         }
-        inputRow.addView(messageField, LinearLayout.LayoutParams(0, dp(52), 1f))
-        inputRow.addView(button("Enviar") { sendMessage() }, LinearLayout.LayoutParams(dp(86), dp(48)))
-        page.addView(inputRow)
+        inputRow.addView(messageField, LinearLayout.LayoutParams(0, -2, 1f))
+        inputRow.addView(accentButton("➤") { sendMessage() }, LinearLayout.LayoutParams(dp(46), dp(46)))
+        val composeParams = LinearLayout.LayoutParams(-1, -2); composeParams.topMargin = dp(8)
+        page.addView(inputRow, composeParams)
         return page
     }
 
@@ -222,7 +229,6 @@ class MainActivity : Activity() {
 
     private fun restoreChatLines() {
         if (messages.length() <= 1) {
-            addChatLine("GART", if (apiKey.isBlank()) "Oi! Para começar, salve sua chave da Groq acima." else "Oi! Sou o GART. Como posso ajudar?")
             addWelcomeSuggestions()
             return
         }
@@ -235,21 +241,28 @@ class MainActivity : Activity() {
 
     private fun addChatLine(who: String, text: String) {
         val mine = who == "Você"
-        val view = label("$who\n$text", 15f, Color.WHITE, false)
-        view.setPadding(dp(14), dp(11), dp(14), dp(11))
-        view.background = rounded(if (mine) Color.rgb(25, 91, 91) else panel, 16)
-        val params = LinearLayout.LayoutParams(if (mine) (resources.displayMetrics.widthPixels * 0.78f).toInt() else -1, -2)
-        params.gravity = if (mine) Gravity.END else Gravity.START; params.bottomMargin = dp(9)
-        chatLines.addView(view, params)
+        val bubble = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(15), dp(12), dp(15), dp(12)); background = rounded(if (mine) Color.rgb(232, 235, 255) else Color.TRANSPARENT, 18) }
+        bubble.addView(label(if (mine) "Você" else "GART", 11f, if (mine) Color.rgb(75, 81, 115) else Color.rgb(110, 117, 129), true))
+        bubble.addView(label(text, 15f, Color.rgb(37, 43, 54), false).apply { setPadding(0, dp(4), 0, 0) })
+        val params = LinearLayout.LayoutParams(if (mine) (resources.displayMetrics.widthPixels * 0.82f).toInt() else -1, -2)
+        params.gravity = if (mine) Gravity.END else Gravity.START; params.bottomMargin = dp(12)
+        chatLines.addView(bubble, params)
         chatScroll.post { chatScroll.fullScroll(View.FOCUS_DOWN) }
     }
 
     private fun addWelcomeSuggestions() {
+        val welcome = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(dp(10), dp(36), dp(10), dp(18)) }
+        welcome.addView(label("Olá! Eu sou o GART", 25f, Color.rgb(40, 45, 58), true).apply { gravity = Gravity.CENTER })
+        welcome.addView(label("No que posso ajudar?", 16f, Color.rgb(119, 126, 139), false).apply { gravity = Gravity.CENTER; setPadding(0, dp(5), 0, dp(20)) })
+        chatLines.addView(welcome, LinearLayout.LayoutParams(-1, -2))
         val suggestions = listOf("Me ajude a estudar", "O que tenho na agenda?", "Me dê ideias para um projeto")
         suggestions.forEach { suggestion ->
-            val chip = button(suggestion) { messageField.setText(suggestion); messageField.requestFocus() }
-            val params = LinearLayout.LayoutParams(-2, dp(42)); params.bottomMargin = dp(7)
-            chatLines.addView(chip, params)
+            val card = label(suggestion, 14f, Color.rgb(54, 62, 77), false).apply {
+                setPadding(dp(16), dp(13), dp(16), dp(13)); background = rounded(panel, 16)
+                setOnClickListener { messageField.setText(suggestion); messageField.requestFocus() }
+            }
+            val params = LinearLayout.LayoutParams(-1, -2); params.bottomMargin = dp(9); params.leftMargin = dp(10); params.rightMargin = dp(10)
+            chatLines.addView(card, params)
         }
     }
 
@@ -379,10 +392,14 @@ class MainActivity : Activity() {
 
     private fun button(text: String, action: () -> Unit): Button = Button(this).apply {
         this.text = text
-        setTextColor(Color.rgb(8, 24, 34))
-        background = rounded(cyan, 14)
+        setTextColor(Color.rgb(61, 69, 83))
+        background = rounded(Color.rgb(238, 240, 245), 14)
         isAllCaps = false
         setOnClickListener { action() }
+    }
+
+    private fun accentButton(text: String, action: () -> Unit): Button = button(text, action).apply {
+        setTextColor(Color.WHITE); background = rounded(cyan, 16); isAllCaps = false
     }
 
     private fun rounded(color: Int, radius: Int): GradientDrawable = GradientDrawable().apply {
