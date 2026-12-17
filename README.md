@@ -1,6 +1,6 @@
 # Ecossistema GART
 
-Projeto privado do GART com duas frentes: o app Android e a versão de computador em `desktop/`. O app Android mantém a conexão HTTPS com a API compatível da Groq e o modelo `openai/gpt-oss-20b`; a agenda e os lembretes ficam no aparelho.
+Projeto privado do GART com duas frentes: o app Android e a versão de computador em `desktop/`. O app Android mantém a conexão HTTPS com a API compatível da Groq e o modelo `openai/gpt-oss-20b`. A agenda e o histórico ficam no aparelho por padrão; a sincronização com Firebase é opcional, exige uma conta Gart e envia esses dados ao projeto Firestore `gart-afa3e`. A chave Groq continua cifrada e somente no aparelho.
 
 ## Gerar APK pelo GitHub Actions
 
@@ -11,7 +11,7 @@ Projeto privado do GART com duas frentes: o app Android e a versão de computado
 
 O resultado é um APK debug para instalar e experimentar. Ele não precisa de Python ou PyDroid no celular. O GitHub Actions compila o app e encerra; ele não hospeda um computador sempre conectado.
 
-## Recursos do app Android 0.6.0
+## Recursos do app Android 0.7.0
 
 - Chat Android chamando a API da Groq por HTTPS.
 - Mensagens de erro da API separadas por tipo, com orientação própria para chave inválida, acesso ao modelo e limite gratuito.
@@ -31,6 +31,8 @@ O resultado é um APK debug para instalar e experimentar. Ele não precisa de Py
 - A opção de permitir alarmes exatos abre as configurações do Android; o usuário decide. Sem essa permissão, o Android pode atrasar alertas para economizar bateria.
 - Agenda simples também disponível na versão Windows em `desktop/`.
 - GitHub Actions compila o APK em cada envio e guarda o APK como artefato por 14 dias.
+- Sincronização Android opcional via Firebase Authentication (e-mail/senha) e Firestore, restrita por UID às coleções de chat e agenda da própria conta.
+- Na primeira ativação, o app pede consentimento para enviar o histórico e os eventos locais. Desativar interrompe novas sincronizações, mas não apaga dados já enviados ao Firestore.
 
 ## Configuração da versão Windows
 
@@ -39,9 +41,10 @@ Os arquivos `desktop/GART.py` e `desktop/gart_calendar.py` formam a versão para
 ## Limites atuais e próximas etapas
 
 - O app não envia e-mail silenciosamente nem lê a caixa de entrada. A composição é entregue ao Gmail/app de e-mail para escolher a conta e confirmar o envio.
-- Google Calendar e sincronização entre aparelhos ainda não estão conectados.
-- A sincronização pela internet ainda depende de uma conta do GART e de um projeto de nuvem. A chave Groq só autentica chamadas à Groq; ela não identifica uma conta do GART nem contém o histórico.
-- Até a nuvem ser configurada, a agenda e o histórico do Android ficam neste aparelho, e a agenda do Windows fica no computador.
+- O app Android usa Firebase no projeto `gart-afa3e`, região `southamerica-east1` (São Paulo) e plano Spark. Backups agendados não foram ativados porque exigem o plano Blaze.
+- Para habilitar a conexão Firebase no APK, o arquivo gerado `app/google-services.json` precisa estar no módulo Android antes do build. Sem ele, o APK compila com chat e agenda locais, e a tela de conta informa que falta a configuração Firebase. O arquivo é configuração do cliente Firebase; não contém a chave Groq.
+- O artefato de APK em Actions é debug e, se gerado sem `google-services.json`, não sincroniza com o Firebase. Adicione o arquivo ao módulo e envie a alteração para gerar a versão conectada.
+- A versão Windows ainda não foi conectada ao Firebase; por enquanto a sincronização é entre instalações Android com a mesma conta Gart.
 - O contexto da agenda não é sincronizado nem enviado em toda mensagem; ele só acompanha perguntas sobre a agenda para a Groq conseguir respondê-las.
 - Não inclua a chave da Groq em código, arquivos do repositório ou secrets usados para embutir a chave no APK.
 
