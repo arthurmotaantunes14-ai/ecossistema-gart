@@ -11,12 +11,17 @@ Projeto privado do GART com duas frentes: o app Android e a versão de computado
 
 O resultado é um APK debug para instalar e experimentar. Ele não precisa de Python ou PyDroid no celular. O GitHub Actions compila o app e encerra; ele não hospeda um computador sempre conectado.
 
-## Recursos deste primeiro corte
+## Recursos do app Android 0.6.0
 
 - Chat Android chamando a API da Groq por HTTPS.
 - Mensagens de erro da API separadas por tipo, com orientação própria para chave inválida, acesso ao modelo e limite gratuito.
 - A agenda local só é incluída no pedido à Groq quando a pergunta fala de agenda, lembrete, compromisso ou eventos.
 - Interface móvel renovada com contraste maior e mensagens em balões.
+- Navegação inferior persistente para alternar entre Chat, Agenda e Google sem fechar o app.
+- Nome curto Gart e ícone próprio com um G estilizado.
+- Busca web em tempo real acionada para perguntas de atualidade e preço, via ferramenta Browser Search da Groq com o modelo GPT-OSS 20B. Os resultados dependem das páginas encontradas e podem mudar.
+- Preferência de nome guardada localmente para personalizar as respostas.
+- Tela Google para preparar e-mail e abrir o Gmail/app de e-mail, onde o usuário escolhe uma conta e revisa antes de tocar em Enviar. O Gart não lê a caixa de entrada.
 - Diagnóstico de autenticação da Groq acessível no topo do chat, com o teste da chave sempre visível.
 - O chat pode criar lembretes locais por pedido explícito, usando chamada de ferramenta do modelo; exige título, data futura e horário.
 - As chamadas para criar um lembrete usam o modelo GPT-OSS 20B com tool calling da Groq, e o evento fica salvo apenas no aparelho.
@@ -33,7 +38,8 @@ Os arquivos `desktop/GART.py` e `desktop/gart_calendar.py` formam a versão para
 
 ## Limites atuais e próximas etapas
 
-- E-mail, Google Calendar e OAuth ficam para uma etapa futura, conforme combinado.
+- O app não envia e-mail silenciosamente nem lê a caixa de entrada. A composição é entregue ao Gmail/app de e-mail para escolher a conta e confirmar o envio.
+- Google Calendar e sincronização entre aparelhos ainda não estão conectados.
 - A sincronização pela internet ainda depende de uma conta do GART e de um projeto de nuvem. A chave Groq só autentica chamadas à Groq; ela não identifica uma conta do GART nem contém o histórico.
 - Até a nuvem ser configurada, a agenda e o histórico do Android ficam neste aparelho, e a agenda do Windows fica no computador.
 - O contexto da agenda não é sincronizado nem enviado em toda mensagem; ele só acompanha perguntas sobre a agenda para a Groq conseguir respondê-las.
