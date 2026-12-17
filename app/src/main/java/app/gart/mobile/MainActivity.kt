@@ -63,7 +63,7 @@ class MainActivity : Activity() {
     private var voiceOutputEnabled = false
     private var textToSpeech: TextToSpeech? = null
     private lateinit var messages: JSONArray
-    private val systemPrompt = "Você é o Gart, um assistente prestativo. Responda em português, com clareza e sem enrolar. Você pode criar lembretes na agenda local quando o usuário pedir explicitamente. Só crie se souber o título, a data e o horário; se faltar algum, pergunte antes. Nunca diga que criou se a ferramenta não confirmar. Quando receber resultados de busca, cite links e compare exatamente a mesma versão do produto, incluindo frete e data da consulta; não invente preços nem disponibilidade."
+    private val systemPrompt = "Você é o Gart, um assistente prestativo. Responda em português, com clareza e sem enrolar. Você pode criar lembretes na agenda local quando o usuário pedir explicitamente. Só crie se souber o título, a data e o horário; se faltar algum, pergunte antes. Nunca diga que criou se a ferramenta não confirmar. Quando receber resultados de busca, cite links e compare exatamente a mesma versão do produto, incluindo frete e data da consulta; não invente preços nem disponibilidade. Se o usuário usar @celular, trate como comando para recursos desta versão Android; nesta versão você só pode criar lembretes pela agenda. Não alegue que abriu apps, acessou arquivos, alterou configurações ou controlou outras funções do telefone."
     private var sending = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
