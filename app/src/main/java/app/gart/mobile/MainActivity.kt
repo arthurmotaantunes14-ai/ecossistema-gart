@@ -160,12 +160,12 @@ class MainActivity : Activity() {
             val idea = request.text.toString().trim()
             if (idea.isBlank()) { request.error = "Descreva o que você quer comunicar"; return@button }
             val subjectHint = subject.text.toString().trim()
-            val button = it as Button
-            button.isEnabled = false; button.text = "Escrevendo…"
+            val progress = AlertDialog.Builder(this).setMessage("Gart está escrevendo o rascunho…").setCancelable(false).create()
+            progress.show()
             Thread {
                 val draft = try { generateEmailDraft(idea, subjectHint) } catch (e: Exception) { "ERRO: ${e.message ?: "Não consegui criar o rascunho."}" }
                 runOnUiThread {
-                    button.isEnabled = true; button.text = "Rascunhar com Gart"
+                    progress.dismiss()
                     if (draft.startsWith("ERRO: ")) AlertDialog.Builder(this).setMessage(draft.removePrefix("ERRO: ")).setPositiveButton("OK", null).show()
                     else body.setText(draft)
                 }
