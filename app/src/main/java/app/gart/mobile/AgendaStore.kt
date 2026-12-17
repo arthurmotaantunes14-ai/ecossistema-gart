@@ -21,6 +21,7 @@ object AgendaStore {
         items.put(event)
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(EVENTS, items.toString()).apply()
         ReminderScheduler.schedule(context, event)
+        CloudSync.syncEvent(event, false)
     }
 
     fun remove(context: Context, id: String) {
@@ -32,7 +33,23 @@ object AgendaStore {
         }
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(EVENTS, next.toString()).apply()
         ReminderScheduler.cancel(context, id)
+        CloudSync.syncEvent(currentEvent(current, id), true)
     }
+
+    fun replaceFromCloud(context: Context, events: JSONArray) {
+        val old = all(context)
+        val nextIds = (0 until events.length()).mapNotNull { events.optJSONObject(it)?.optString("id") }.toSet()
+        for (i in 0 until old.length()) {
+            val item = old.optJSONObject(i) ?: continue
+            if (item.optString("id") !in nextIds) ReminderScheduler.cancel(context, item.optString("id"))
+        }
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(EVENTS, events.toString()).apply()
+        for (i in 0 until events.length()) events.optJSONObject(i)?.let { ReminderScheduler.schedule(context, it) }
+    }
+
+    private fun currentEvent(events: JSONArray, id: String): JSONObject =
+        (0 until events.length()).mapNotNull { events.optJSONObject(it) }.firstOrNull { it.optString("id") == id }
+            ?: JSONObject().put("id", id).put("title", "Lembrete apagado").put("time", 1L)
 }
 
 object ReminderScheduler {
@@ -71,3 +88,4 @@ object ReminderScheduler {
         }
     }
 }
+
