@@ -1,6 +1,6 @@
 # Ecossistema GART
 
-Projeto privado do GART com duas frentes: o app Android e a versão de computador em `desktop/`. O app Android mantém a conexão HTTPS com a API compatível da Groq e o modelo `openai/gpt-oss-20b`. A agenda e o histórico ficam no aparelho por padrão; a sincronização com Firebase é opcional, exige uma conta Gart e envia esses dados ao projeto Firestore `gart-afa3e`. A chave Groq continua cifrada e somente no aparelho.
+Projeto privado do GART com duas frentes: o app Android e a versão de computador em `desktop/`. O app Android mantém a conexão HTTPS com a API compatível da Groq: usa `openai/gpt-oss-20b` para texto e `qwen/qwen3.8-27b` para analisar imagens. A agenda e o histórico ficam no aparelho por padrão; a sincronização com Firebase é opcional, exige uma conta Gart e envia esses dados ao projeto Firestore `gart-afa3e`. A chave Groq continua cifrada e somente no aparelho.
 
 ## Gerar APK pelo GitHub Actions
 
@@ -13,7 +13,10 @@ O resultado é um APK debug para instalar e experimentar. Ele não precisa de Py
 
 ## Recursos do app Android 0.7.0
 
-- Chat Android chamando a API da Groq por HTTPS.
+- Chat Android chamando a API da Groq por HTTPS. Ao enviar o histórico, o app envia apenas os campos de mensagem aceitos pela API; os metadados locais de sincronização ficam de fora.
+- Botão para anexar imagem e pedir análise visual ao modelo Qwen 3.8 27B, quando esse modelo estiver disponível para a chave Groq configurada.
+- Conversa por voz: o botão de microfone usa o reconhecimento de fala do Android e o botão de alto-falante lê as respostas em voz alta pelo sintetizador do aparelho. A versão Windows continua usando Edge TTS/Pygame.
+- O prefixo `@celular` indica uma ação do Gart Android; nesta versão, ele só pode criar lembretes na agenda. Os comandos `@computador` permanecem exclusivos da versão Windows.
 - Mensagens de erro da API separadas por tipo, com orientação própria para chave inválida, acesso ao modelo e limite gratuito.
 - A agenda local só é incluída no pedido à Groq quando a pergunta fala de agenda, lembrete, compromisso ou eventos.
 - Interface móvel renovada com contraste maior e mensagens em balões.
