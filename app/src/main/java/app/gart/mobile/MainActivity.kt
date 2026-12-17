@@ -144,7 +144,7 @@ class MainActivity : Activity() {
         messageField.text.clear()
         messages.put(JSONObject().put("role", "user").put("content", prompt))
         saveMessages()
-        val requestMessages = JSONArray().put(JSONObject().put("role", "system").put("content", promptWithAgenda()))
+        val requestMessages = JSONArray().put(JSONObject().put("role", "system").put("content", promptWithAgenda(prompt)))
         for (i in 1 until messages.length()) requestMessages.put(messages.optJSONObject(i))
         val body = JSONObject().put("model", "openai/gpt-oss-20b").put("messages", requestMessages).put("temperature", 0.7).toString()
         sending = true
@@ -251,7 +251,11 @@ class MainActivity : Activity() {
         chatScroll.post { chatScroll.fullScroll(View.FOCUS_DOWN) }
     }
 
-    private fun promptWithAgenda(): String {
+    private fun promptWithAgenda(userPrompt: String): String {
+        val question = userPrompt.lowercase(Locale.ROOT)
+        val asksAboutAgenda = listOf("agenda", "lembrete", "compromisso", "evento", "meu dia", "tenho hoje", "tenho amanhã", "tenho amanha")
+            .any { question.contains(it) }
+        if (!asksAboutAgenda) return systemPrompt
         val now = System.currentTimeMillis()
         val formatter = SimpleDateFormat("EEE, dd/MM 'às' HH:mm", Locale("pt", "BR"))
         val events = AgendaStore.all(this)
