@@ -41,10 +41,7 @@ class MainActivity : Activity() {
     private lateinit var agendaPage: LinearLayout
     private lateinit var chatLines: LinearLayout
     private lateinit var chatScroll: ScrollView
-    private lateinit var keyField: EditText
     private lateinit var keyStatus: TextView
-    private lateinit var saveKeyButton: Button
-    private lateinit var changeKeyButton: Button
     private lateinit var messageField: EditText
     private var apiKey = ""
     private lateinit var messages: JSONArray
@@ -82,26 +79,17 @@ class MainActivity : Activity() {
         root.addView(agendaPage, LinearLayout.LayoutParams(-1, 0, 1f))
         showPage(chatPage)
         setContentView(root)
-        updateKeyPanel()
+        updateKeyStatus()
         restoreChatLines()
     }
 
     private fun buildChatPage(): LinearLayout {
         val page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
-        keyField = EditText(this).apply {
-            hint = "Cole sua chave pessoal da Groq"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            setSingleLine(true); setTextColor(Color.WHITE); setHintTextColor(Color.LTGRAY); setBackgroundColor(panel)
-        }
-        keyField.background = rounded(panel, 14); keyField.setPadding(dp(14), 0, dp(14), 0)
-        page.addView(keyField, LinearLayout.LayoutParams(-1, dp(52)))
-        saveKeyButton = button("Salvar chave com segurança") { saveApiKey() }
-        page.addView(saveKeyButton, LinearLayout.LayoutParams(-1, dp(44)))
-        keyStatus = label("Chave Groq protegida neste aparelho.", 13f, Color.LTGRAY, false)
-        keyStatus.setPadding(dp(4), dp(8), 0, 0)
-        page.addView(keyStatus, LinearLayout.LayoutParams(-1, dp(42)))
-        changeKeyButton = button("Trocar chave") { changeApiKey() }
-        page.addView(changeKeyButton, LinearLayout.LayoutParams(-1, dp(40)))
+        val apiBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12), dp(4), dp(6), dp(4)); background = rounded(panel, 16) }
+        keyStatus = label("", 13f, Color.rgb(194, 211, 226), false)
+        apiBar.addView(keyStatus, LinearLayout.LayoutParams(0, dp(40), 1f))
+        apiBar.addView(button("API ⚙") { showApiKeyDialog() }, LinearLayout.LayoutParams(dp(86), dp(40)))
+        page.addView(apiBar, LinearLayout.LayoutParams(-1, dp(50)))
         chatScroll = ScrollView(this).apply { clipToPadding = false }
         chatLines = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(2), dp(10), dp(2), dp(10)) }
         chatScroll.addView(chatLines)
@@ -171,8 +159,24 @@ class MainActivity : Activity() {
         }.start()
     }
 
-    private fun saveApiKey() {
-        val candidate = keyField.text.toString().trim()
+    private fun showApiKeyDialog() {
+        val field = EditText(this).apply {
+            hint = if (apiKey.isBlank()) "Cole sua chave pessoal da Groq" else "Cole uma nova chave para trocar"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setSingleLine(true); setTextColor(Color.WHITE); setHintTextColor(Color.LTGRAY); background = rounded(panel, 12)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+        }
+        AlertDialog.Builder(this).setTitle("Conexão com Groq")
+            .setMessage(if (apiKey.isBlank()) "Sua chave fica cifrada neste aparelho." else "A chave atual fica cifrada neste aparelho. Cole outra só se quiser substituí-la.")
+            .setView(field)
+            .setNegativeButton("Fechar", null)
+            .setNeutralButton("Testar chave salva") { _, _ -> testApiConnection() }
+            .setPositiveButton("Salvar chave") { _, _ -> saveApiKey(field.text.toString()) }
+            .show()
+    }
+
+    private fun saveApiKey(value: String) {
+        val candidate = value.trim()
         if (candidate.isBlank()) {
             addChatLine("Aviso", "Cole sua chave Groq antes de salvar.")
             return
@@ -186,27 +190,15 @@ class MainActivity : Activity() {
         try {
             SecureStore.write(this, "groq_api_key", candidate)
             apiKey = candidate
-            keyField.text.clear()
-            updateKeyPanel()
+            updateKeyStatus()
             addChatLine("GART", "Chave salva com proteção do Android.")
         } catch (_: Exception) {
             addChatLine("Erro", "Não consegui guardar a chave com segurança neste aparelho.")
         }
     }
 
-    private fun changeApiKey() {
-        SecureStore.remove(this, "groq_api_key")
-        apiKey = ""
-        updateKeyPanel()
-        keyField.requestFocus()
-    }
-
-    private fun updateKeyPanel() {
-        val hasKey = apiKey.isNotBlank()
-        keyField.visibility = if (hasKey) View.GONE else View.VISIBLE
-        saveKeyButton.visibility = if (hasKey) View.GONE else View.VISIBLE
-        keyStatus.visibility = if (hasKey) View.VISIBLE else View.GONE
-        changeKeyButton.visibility = if (hasKey) View.VISIBLE else View.GONE
+    private fun updateKeyStatus() {
+        keyStatus.text = if (apiKey.isBlank()) "Groq não configurada" else "Groq • chave protegida neste aparelho"
     }
 
     private fun loadMessages(): JSONArray {
@@ -231,6 +223,7 @@ class MainActivity : Activity() {
     private fun restoreChatLines() {
         if (messages.length() <= 1) {
             addChatLine("GART", if (apiKey.isBlank()) "Oi! Para começar, salve sua chave da Groq acima." else "Oi! Sou o GART. Como posso ajudar?")
+            addWelcomeSuggestions()
             return
         }
         for (i in 1 until messages.length()) {
@@ -251,6 +244,15 @@ class MainActivity : Activity() {
         chatScroll.post { chatScroll.fullScroll(View.FOCUS_DOWN) }
     }
 
+    private fun addWelcomeSuggestions() {
+        val suggestions = listOf("Me ajude a estudar", "O que tenho na agenda?", "Me dê ideias para um projeto")
+        suggestions.forEach { suggestion ->
+            val chip = button(suggestion) { messageField.setText(suggestion); messageField.requestFocus() }
+            val params = LinearLayout.LayoutParams(-2, dp(42)); params.bottomMargin = dp(7)
+            chatLines.addView(chip, params)
+        }
+    }
+
     private fun promptWithAgenda(userPrompt: String): String {
         val question = userPrompt.lowercase(Locale.ROOT)
         val asksAboutAgenda = listOf("agenda", "lembrete", "compromisso", "evento", "meu dia", "tenho hoje", "tenho amanhã", "tenho amanha")
@@ -268,11 +270,42 @@ class MainActivity : Activity() {
     private fun explainApiError(code: Int, raw: String): String {
         val detail = try { JSONObject(raw).optJSONObject("error")?.optString("message").orEmpty() } catch (_: Exception) { "" }
         return when (code) {
-            401 -> "A Groq recusou a chave (401). Confira se ela foi copiada inteira, sem espaços, se ainda está ativa e se começa com gsk_. Uma chave do Grok/xAI não serve. Gere outra em console.groq.com se necessário."
+            401 -> "A Groq recusou a chave (401). Confira se ela foi copiada inteira, sem espaços, e se está ativa no projeto correto. ${detail.take(220)} Se continuar, gere outra em console.groq.com e toque em ‘Trocar chave’."
             403 -> "A Groq bloqueou esta solicitação (403). Confira o acesso da chave/modelo na sua conta Groq. ${detail.take(180)}"
             429 -> "O limite gratuito da Groq foi atingido por enquanto (429). Aguarde e tente novamente. ${detail.take(140)}"
             else -> "A Groq respondeu com erro $code. ${detail.take(220)}"
         }
+    }
+
+    private fun testApiConnection() {
+        if (apiKey.isBlank()) {
+            AlertDialog.Builder(this).setMessage("Salve sua chave Groq antes de testar.").setPositiveButton("OK", null).show()
+            return
+        }
+        keyStatus.text = "Verificando chave da Groq…"
+        Thread {
+            val message = try {
+                val connection = (URL("https://api.groq.com/openai/v1/models").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"; connectTimeout = 15000; readTimeout = 20000
+                    setRequestProperty("Authorization", "Bearer $apiKey")
+                }
+                val code = connection.responseCode
+                val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+                val raw = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                if (code == 200) {
+                    val data = JSONObject(raw).optJSONArray("data") ?: JSONArray()
+                    val modelAvailable = (0 until data.length()).any { data.optJSONObject(it)?.optString("id") == "openai/gpt-oss-20b" }
+                    if (modelAvailable) "Conexão confirmada: a chave foi aceita e o modelo openai/gpt-oss-20b aparece disponível." 
+                    else "A chave foi aceita, mas o modelo openai/gpt-oss-20b não apareceu na lista da sua conta. Confira os modelos disponíveis no Groq Console."
+                } else explainApiError(code, raw)
+            } catch (e: Exception) {
+                "Não consegui alcançar api.groq.com. Confira a conexão e tente de novo. ${e.message.orEmpty()}"
+            }
+            runOnUiThread {
+                updateKeyStatus()
+                AlertDialog.Builder(this).setTitle("Teste da Groq").setMessage(message).setPositiveButton("OK", null).show()
+            }
+        }.start()
     }
 
     private fun chooseDate() {
