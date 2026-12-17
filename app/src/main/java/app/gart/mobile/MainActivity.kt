@@ -27,9 +27,11 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.text.SimpleDateFormat
+import java.text.ParsePosition
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 import java.util.UUID
 
 class MainActivity : Activity() {
@@ -45,7 +47,7 @@ class MainActivity : Activity() {
     private lateinit var messageField: EditText
     private var apiKey = ""
     private lateinit var messages: JSONArray
-    private val systemPrompt = "Você é o GART, um assistente prestativo especialista em tecnologia, Python, HTML, CSS e JavaScript. Responda em português de forma clara e direta. Se receber a agenda do usuário, use-a apenas para responder ao pedido atual."
+    private val systemPrompt = "Você é o GART, um assistente prestativo. Responda em português, com clareza e sem enrolar. Você pode criar lembretes na agenda local quando o usuário pedir explicitamente. Só crie se souber o título, a data e o horário; se faltar algum, pergunte antes. Nunca diga que criou se a ferramenta não confirmar."
     private var sending = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -113,9 +115,16 @@ class MainActivity : Activity() {
 
     private fun buildAgendaPage(): LinearLayout {
         val page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
-        page.addView(button("＋ Novo lembrete") { chooseDate() }, LinearLayout.LayoutParams(-1, dp(48)))
-        page.addView(button("Ajustar precisão dos alarmes") { explainExactAlarms() }, LinearLayout.LayoutParams(-1, dp(44)))
-        val scroll = ScrollView(this)
+        val heading = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(4), dp(8), dp(4), dp(12)) }
+        heading.addView(label("Sua agenda", 22f, Color.rgb(36, 43, 56), true))
+        heading.addView(label("Os lembretes ficam salvos neste aparelho.", 13f, Color.rgb(115, 123, 137), false).apply { setPadding(0, dp(3), 0, 0) })
+        page.addView(heading)
+        val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        actions.addView(accentButton("＋ Novo lembrete") { chooseDate() }, LinearLayout.LayoutParams(0, dp(46), 1f))
+        val alarmParams = LinearLayout.LayoutParams(dp(104), dp(46)); alarmParams.leftMargin = dp(8)
+        actions.addView(button("Alertas") { explainExactAlarms() }, alarmParams)
+        page.addView(actions)
+        val scroll = ScrollView(this).apply { clipToPadding = false }
         agendaRows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(8), 0, 0) }
         scroll.addView(agendaRows)
         page.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -141,22 +150,42 @@ class MainActivity : Activity() {
         saveMessages()
         val requestMessages = JSONArray().put(JSONObject().put("role", "system").put("content", promptWithAgenda(prompt)))
         for (i in 1 until messages.length()) requestMessages.put(messages.optJSONObject(i))
-        val body = JSONObject().put("model", "openai/gpt-oss-20b").put("messages", requestMessages).put("temperature", 0.7).toString()
         sending = true
         Thread {
             var result: String
             try {
-                val connection = (URL("https://api.groq.com/openai/v1/chat/completions").openConnection() as HttpURLConnection).apply {
-                    requestMethod = "POST"; connectTimeout = 20000; readTimeout = 60000; doOutput = true
-                    setRequestProperty("Authorization", "Bearer $apiKey")
-                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                val workingMessages = JSONArray(requestMessages.toString())
+                var completed = false
+                var actionConfirmation = ""
+                result = ""
+                repeat(3) {
+                    if (completed) return@repeat
+                    val assistantMessage = groqChat(workingMessages)
+                    val calls = assistantMessage.optJSONArray("tool_calls")
+                    if (calls == null || calls.length() == 0) {
+                        result = assistantMessage.optString("content", "").ifBlank { actionConfirmation.ifBlank { "Pronto." } }
+                        completed = true
+                    } else {
+                        workingMessages.put(assistantMessage)
+                        for (i in 0 until calls.length()) {
+                            val call = calls.optJSONObject(i) ?: continue
+                            val callId = call.optString("id")
+                            val function = call.optJSONObject("function") ?: JSONObject()
+                            val toolResult = when (function.optString("name")) {
+                                "create_reminder" -> {
+                                    val args = try { JSONObject(function.optString("arguments", "{}")) } catch (_: Exception) { JSONObject() }
+                                    val created = createReminderFromTool(args)
+                                    if (created.first) actionConfirmation = created.second
+                                    JSONObject().put("ok", created.first).put("message", created.second).toString()
+                                }
+                                else -> JSONObject().put("ok", false).put("message", "Ação não disponível.").toString()
+                            }
+                            workingMessages.put(JSONObject().put("role", "tool").put("tool_call_id", callId).put("content", toolResult))
+                        }
+                    }
                 }
-                connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-                val code = connection.responseCode
-                val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-                val raw = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-                if (code !in 200..299) throw IllegalStateException(explainApiError(code, raw))
-                result = JSONObject(raw).getJSONArray("choices").getJSONObject(0).getJSONObject("message").optString("content", "")
+                if (!completed && actionConfirmation.isBlank()) result = "Não consegui concluir essa ação. Tente dizer o título, a data e o horário do lembrete."
+                else if (!completed) result = actionConfirmation
                 messages.put(JSONObject().put("role", "assistant").put("content", result))
             } catch (e: Exception) {
                 result = e.message ?: "Falha de conexão. Confira a internet e tente novamente."
@@ -164,6 +193,56 @@ class MainActivity : Activity() {
             saveMessages()
             runOnUiThread { sending = false; addChatLine("GART", result) }
         }.start()
+    }
+
+    private fun groqChat(requestMessages: JSONArray): JSONObject {
+        val reminderTool = JSONObject()
+            .put("type", "function")
+            .put("function", JSONObject()
+                .put("name", "create_reminder")
+                .put("description", "Cria um lembrete na agenda local do GART. Use somente quando o usuário pedir para criar/agendar um evento e informar título, data e horário.")
+                .put("parameters", JSONObject()
+                    .put("type", "object")
+                    .put("properties", JSONObject()
+                        .put("title", JSONObject().put("type", "string").put("description", "Nome curto do lembrete"))
+                        .put("date", JSONObject().put("type", "string").put("description", "Data local no formato AAAA-MM-DD"))
+                        .put("time", JSONObject().put("type", "string").put("description", "Horário local no formato HH:mm")))
+                    .put("required", JSONArray().put("title").put("date").put("time"))))
+        val body = JSONObject()
+            .put("model", "openai/gpt-oss-20b")
+            .put("messages", requestMessages)
+            .put("tools", JSONArray().put(reminderTool))
+            .put("tool_choice", "auto")
+            .put("temperature", 0.4)
+        val connection = (URL("https://api.groq.com/openai/v1/chat/completions").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"; connectTimeout = 20000; readTimeout = 60000; doOutput = true
+            setRequestProperty("Authorization", "Bearer $apiKey")
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+        }
+        connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+        val code = connection.responseCode
+        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+        val raw = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+        if (code !in 200..299) throw IllegalStateException(explainApiError(code, raw))
+        return JSONObject(raw).getJSONArray("choices").getJSONObject(0).getJSONObject("message")
+    }
+
+    private fun createReminderFromTool(args: JSONObject): Pair<Boolean, String> {
+        val title = args.optString("title").trim().take(100)
+        val date = args.optString("date").trim()
+        val time = args.optString("time").trim()
+        if (title.isBlank() || date.isBlank() || time.isBlank()) return false to "Faltou título, data ou horário. Pergunte ao usuário antes de tentar novamente."
+        val parser = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).apply { isLenient = false; timeZone = TimeZone.getDefault() }
+        val dateText = "$date $time"
+        val position = ParsePosition(0)
+        val parsed = parser.parse(dateText, position)
+        if (parsed == null || position.index != dateText.length) return false to "Data ou horário inválido. Peça ao usuário para confirmar."
+        if (parsed.time <= System.currentTimeMillis()) return false to "Esse horário já passou. Peça uma data e horário futuros."
+        val event = JSONObject().put("id", UUID.randomUUID().toString()).put("title", title).put("time", parsed.time)
+        AgendaStore.add(this, event)
+        runOnUiThread { if (agendaPage.visibility == View.VISIBLE) refreshAgenda() }
+        val formatted = SimpleDateFormat("dd/MM/yyyy 'às' HH:mm", Locale("pt", "BR")).format(parsed)
+        return true to "Lembrete ‘$title’ criado para $formatted na agenda deste aparelho."
     }
 
     private fun showApiKeyDialog() {
@@ -270,14 +349,16 @@ class MainActivity : Activity() {
         val question = userPrompt.lowercase(Locale.ROOT)
         val asksAboutAgenda = listOf("agenda", "lembrete", "compromisso", "evento", "meu dia", "tenho hoje", "tenho amanhã", "tenho amanha")
             .any { question.contains(it) }
-        if (!asksAboutAgenda) return systemPrompt
         val now = System.currentTimeMillis()
+        val localDate = SimpleDateFormat("EEEE, yyyy-MM-dd HH:mm", Locale("pt", "BR")).format(Date(now))
+        val basePrompt = "$systemPrompt\nData e hora atuais do aparelho: $localDate (${TimeZone.getDefault().id}). Para datas relativas como amanhã, use a data local do aparelho."
+        if (!asksAboutAgenda) return basePrompt
         val formatter = SimpleDateFormat("EEE, dd/MM 'às' HH:mm", Locale("pt", "BR"))
         val events = AgendaStore.all(this)
         val upcoming = (0 until events.length()).mapNotNull { events.optJSONObject(it) }
             .filter { it.optLong("time") >= now }.sortedBy { it.optLong("time") }.take(20)
         val agenda = if (upcoming.isEmpty()) "A agenda local está vazia." else upcoming.joinToString("\n") { "• ${formatter.format(Date(it.optLong("time")))} — ${it.optString("title")}" }
-        return "$systemPrompt\n\nAgenda local do usuário (somente leitura):\n$agenda"
+        return "$basePrompt\n\nAgenda local do usuário:\n$agenda"
     }
 
     private fun explainApiError(code: Int, raw: String): String {
@@ -350,16 +431,21 @@ class MainActivity : Activity() {
         val items = AgendaStore.all(this)
         val sorted = (0 until items.length()).mapNotNull { items.optJSONObject(it) }.sortedBy { it.optLong("time") }
         if (sorted.isEmpty()) {
-            agendaRows.addView(label("Nenhum lembrete por enquanto.", 16f, Color.LTGRAY, false))
+            val empty = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(dp(20), dp(26), dp(20), dp(26)); background = rounded(panel, 18) }
+            empty.addView(label("Sua agenda está vazia", 17f, Color.rgb(45, 52, 66), true).apply { gravity = Gravity.CENTER })
+            empty.addView(label("Crie um lembrete aqui ou peça ao GART pelo chat.", 13f, Color.rgb(115, 123, 137), false).apply { gravity = Gravity.CENTER; setPadding(0, dp(5), 0, 0) })
+            agendaRows.addView(empty)
             return
         }
         val format = SimpleDateFormat("dd/MM/yyyy  HH:mm", Locale.getDefault())
         sorted.forEach { event ->
-            val row = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), dp(8), dp(10), dp(8)); setBackgroundColor(panel) }
-            row.addView(label(event.optString("title"), 17f, Color.WHITE, true))
-            row.addView(label(format.format(Date(event.optLong("time"))), 14f, Color.LTGRAY, false))
-            row.addView(button("Apagar lembrete") { AgendaStore.remove(this, event.optString("id")); refreshAgenda() })
-            val params = LinearLayout.LayoutParams(-1, -2); params.bottomMargin = dp(8)
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(14), dp(12), dp(10), dp(12)); background = rounded(panel, 18) }
+            val details = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            details.addView(label(event.optString("title"), 16f, Color.rgb(38, 45, 58), true))
+            details.addView(label(format.format(Date(event.optLong("time"))), 13f, Color.rgb(112, 120, 134), false).apply { setPadding(0, dp(4), 0, 0) })
+            row.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
+            row.addView(button("Apagar") { AgendaStore.remove(this, event.optString("id")); refreshAgenda() }, LinearLayout.LayoutParams(dp(78), dp(40)))
+            val params = LinearLayout.LayoutParams(-1, -2); params.bottomMargin = dp(9)
             agendaRows.addView(row, params)
         }
     }
