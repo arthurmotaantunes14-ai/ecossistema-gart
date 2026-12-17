@@ -9,6 +9,7 @@ import android.app.AlarmManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -32,17 +33,22 @@ import java.util.Locale
 import java.util.UUID
 
 class MainActivity : Activity() {
-    private val bg = Color.rgb(18, 18, 20)
-    private val panel = Color.rgb(39, 39, 42)
-    private val cyan = Color.rgb(0, 217, 245)
+    private val bg = Color.rgb(11, 16, 27)
+    private val panel = Color.rgb(22, 31, 47)
+    private val cyan = Color.rgb(74, 222, 200)
     private lateinit var root: LinearLayout
     private lateinit var chatPage: LinearLayout
     private lateinit var agendaPage: LinearLayout
     private lateinit var chatLines: LinearLayout
     private lateinit var chatScroll: ScrollView
     private lateinit var keyField: EditText
+    private lateinit var keyStatus: TextView
+    private lateinit var saveKeyButton: Button
+    private lateinit var changeKeyButton: Button
     private lateinit var messageField: EditText
-    private val messages = JSONArray().put(JSONObject().put("role", "system").put("content", "Você é o GART, um engenheiro de software prestativo especialista em Python, HTML, CSS e JavaScript. Responda de forma clara e direta."))
+    private var apiKey = ""
+    private lateinit var messages: JSONArray
+    private val systemPrompt = "Você é o GART, um assistente prestativo especialista em tecnologia, Python, HTML, CSS e JavaScript. Responda em português de forma clara e direta. Se receber a agenda do usuário, use-a apenas para responder ao pedido atual."
     private var sending = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -51,6 +57,8 @@ class MainActivity : Activity() {
         window.navigationBarColor = bg
         createNotificationChannel()
         ReminderScheduler.restore(this)
+        apiKey = SecureStore.read(this, "groq_api_key").orEmpty()
+        messages = loadMessages()
         buildShell()
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 301)
@@ -58,10 +66,13 @@ class MainActivity : Activity() {
     }
 
     private fun buildShell() {
-        root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(12), dp(14), dp(12)); setBackgroundColor(bg) }
-        val title = label("⚡ G.A.R.T.", 24f, cyan, true).apply { gravity = Gravity.CENTER; setPadding(0, dp(4), 0, dp(10)) }
-        root.addView(title, LinearLayout.LayoutParams(-1, dp(48)))
-        val tabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, 0, 0, dp(8)) }
+        root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(12), dp(16), dp(12)); setBackgroundColor(bg) }
+        val title = label("GART", 25f, cyan, true).apply { gravity = Gravity.CENTER_VERTICAL }
+        val subtitle = label("Seu assistente, sua agenda.", 13f, Color.rgb(161, 178, 197), false)
+        val brand = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(10), dp(14), dp(10)); background = rounded(panel, 18) }
+        brand.addView(title); brand.addView(subtitle)
+        root.addView(brand, LinearLayout.LayoutParams(-1, -2))
+        val tabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(10), 0, dp(8)) }
         tabs.addView(button("Chat") { showPage(chatPage) }, LinearLayout.LayoutParams(0, dp(44), 1f))
         tabs.addView(button("Agenda") { showPage(agendaPage); refreshAgenda() }, LinearLayout.LayoutParams(0, dp(44), 1f))
         root.addView(tabs)
@@ -71,24 +82,33 @@ class MainActivity : Activity() {
         root.addView(agendaPage, LinearLayout.LayoutParams(-1, 0, 1f))
         showPage(chatPage)
         setContentView(root)
+        updateKeyPanel()
+        restoreChatLines()
     }
 
     private fun buildChatPage(): LinearLayout {
         val page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
         keyField = EditText(this).apply {
-            hint = "Chave da Groq (só nesta sessão)"
+            hint = "Cole sua chave pessoal da Groq"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             setSingleLine(true); setTextColor(Color.WHITE); setHintTextColor(Color.LTGRAY); setBackgroundColor(panel)
         }
+        keyField.background = rounded(panel, 14); keyField.setPadding(dp(14), 0, dp(14), 0)
         page.addView(keyField, LinearLayout.LayoutParams(-1, dp(52)))
-        chatScroll = ScrollView(this)
+        saveKeyButton = button("Salvar chave com segurança") { saveApiKey() }
+        page.addView(saveKeyButton, LinearLayout.LayoutParams(-1, dp(44)))
+        keyStatus = label("Chave Groq protegida neste aparelho.", 13f, Color.LTGRAY, false)
+        keyStatus.setPadding(dp(4), dp(8), 0, 0)
+        page.addView(keyStatus, LinearLayout.LayoutParams(-1, dp(42)))
+        changeKeyButton = button("Trocar chave") { changeApiKey() }
+        page.addView(changeKeyButton, LinearLayout.LayoutParams(-1, dp(40)))
+        chatScroll = ScrollView(this).apply { clipToPadding = false }
         chatLines = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(2), dp(10), dp(2), dp(10)) }
         chatScroll.addView(chatLines)
         page.addView(chatScroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        addChatLine("GART", "Pronto. Digite sua chave da Groq para conversar.")
         val inputRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         messageField = EditText(this).apply {
-            hint = "Escreva uma mensagem"; setSingleLine(true); setTextColor(Color.WHITE); setHintTextColor(Color.LTGRAY); setBackgroundColor(panel)
+            hint = "Escreva para o GART…"; setSingleLine(true); setTextColor(Color.WHITE); setHintTextColor(Color.rgb(161, 178, 197)); background = rounded(panel, 16); setPadding(dp(14), 0, dp(14), 0)
         }
         inputRow.addView(messageField, LinearLayout.LayoutParams(0, dp(52), 1f))
         inputRow.addView(button("Enviar") { sendMessage() }, LinearLayout.LayoutParams(dp(86), dp(48)))
@@ -116,14 +136,17 @@ class MainActivity : Activity() {
 
     private fun sendMessage() {
         if (sending) { addChatLine("GART", "Aguarde a resposta anterior terminar."); return }
-        val apiKey = keyField.text.toString().trim()
         val prompt = messageField.text.toString().trim()
-        if (apiKey.isBlank()) { addChatLine("Aviso", "Informe sua chave da Groq."); return }
+        if (apiKey.isBlank()) { addChatLine("Aviso", "Informe e salve sua chave Groq acima."); return }
+        if (!apiKey.startsWith("gsk_")) { addChatLine("Chave da Groq", "A chave salva não parece ser da Groq. Toque em ‘Trocar chave’ e use uma chave gsk_ criada em console.groq.com."); return }
         if (prompt.isBlank()) return
         addChatLine("Você", prompt)
         messageField.text.clear()
         messages.put(JSONObject().put("role", "user").put("content", prompt))
-        val body = JSONObject().put("model", "openai/gpt-oss-20b").put("messages", JSONArray(messages.toString())).put("temperature", 0.7).toString()
+        saveMessages()
+        val requestMessages = JSONArray().put(JSONObject().put("role", "system").put("content", promptWithAgenda()))
+        for (i in 1 until messages.length()) requestMessages.put(messages.optJSONObject(i))
+        val body = JSONObject().put("model", "openai/gpt-oss-20b").put("messages", requestMessages).put("temperature", 0.7).toString()
         sending = true
         Thread {
             var result: String
@@ -134,23 +157,118 @@ class MainActivity : Activity() {
                     setRequestProperty("Content-Type", "application/json; charset=utf-8")
                 }
                 connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-                val stream = if (connection.responseCode in 200..299) connection.inputStream else connection.errorStream
-                val raw = stream.bufferedReader().use { it.readText() }
-                if (connection.responseCode !in 200..299) throw IllegalStateException("HTTP ${connection.responseCode}")
+                val code = connection.responseCode
+                val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+                val raw = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                if (code !in 200..299) throw IllegalStateException(explainApiError(code, raw))
                 result = JSONObject(raw).getJSONArray("choices").getJSONObject(0).getJSONObject("message").optString("content", "")
                 messages.put(JSONObject().put("role", "assistant").put("content", result))
             } catch (e: Exception) {
-                result = "Não consegui conectar à Groq. Confira a internet e a chave. ${e.message ?: ""}"
+                result = e.message ?: "Falha de conexão. Confira a internet e tente novamente."
             }
+            saveMessages()
             runOnUiThread { sending = false; addChatLine("GART", result) }
         }.start()
     }
 
+    private fun saveApiKey() {
+        val candidate = keyField.text.toString().trim()
+        if (candidate.isBlank()) {
+            addChatLine("Aviso", "Cole sua chave Groq antes de salvar.")
+            return
+        }
+        if (!candidate.startsWith("gsk_")) {
+            AlertDialog.Builder(this).setTitle("Confira a chave")
+                .setMessage("Este app usa uma chave da Groq, que normalmente começa com gsk_. Chaves do Grok/xAI não funcionam aqui. Crie uma chave em console.groq.com e cole-a aqui.")
+                .setPositiveButton("Entendi", null).show()
+            return
+        }
+        try {
+            SecureStore.write(this, "groq_api_key", candidate)
+            apiKey = candidate
+            keyField.text.clear()
+            updateKeyPanel()
+            addChatLine("GART", "Chave salva com proteção do Android.")
+        } catch (_: Exception) {
+            addChatLine("Erro", "Não consegui guardar a chave com segurança neste aparelho.")
+        }
+    }
+
+    private fun changeApiKey() {
+        SecureStore.remove(this, "groq_api_key")
+        apiKey = ""
+        updateKeyPanel()
+        keyField.requestFocus()
+    }
+
+    private fun updateKeyPanel() {
+        val hasKey = apiKey.isNotBlank()
+        keyField.visibility = if (hasKey) View.GONE else View.VISIBLE
+        saveKeyButton.visibility = if (hasKey) View.GONE else View.VISIBLE
+        keyStatus.visibility = if (hasKey) View.VISIBLE else View.GONE
+        changeKeyButton.visibility = if (hasKey) View.VISIBLE else View.GONE
+    }
+
+    private fun loadMessages(): JSONArray {
+        val saved = SecureStore.read(this, "chat_history")
+        val restored = try { if (saved.isNullOrBlank()) JSONArray() else JSONArray(saved) } catch (_: Exception) { JSONArray() }
+        val result = JSONArray().put(JSONObject().put("role", "system").put("content", systemPrompt))
+        for (i in 0 until restored.length()) {
+            val message = restored.optJSONObject(i) ?: continue
+            if (message.optString("role") == "user" || message.optString("role") == "assistant") result.put(message)
+        }
+        return result
+    }
+
+    private fun saveMessages() {
+        try {
+            val history = JSONArray()
+            for (i in 1 until messages.length()) history.put(messages.optJSONObject(i))
+            SecureStore.write(this, "chat_history", history.toString())
+        } catch (_: Exception) { }
+    }
+
+    private fun restoreChatLines() {
+        if (messages.length() <= 1) {
+            addChatLine("GART", if (apiKey.isBlank()) "Oi! Para começar, salve sua chave da Groq acima." else "Oi! Sou o GART. Como posso ajudar?")
+            return
+        }
+        for (i in 1 until messages.length()) {
+            val message = messages.optJSONObject(i) ?: continue
+            val who = if (message.optString("role") == "user") "Você" else "GART"
+            addChatLine(who, message.optString("content"))
+        }
+    }
+
     private fun addChatLine(who: String, text: String) {
-        val view = label("$who\n$text", 16f, Color.WHITE, false)
-        view.setPadding(dp(10), dp(8), dp(10), dp(8))
-        chatLines.addView(view, LinearLayout.LayoutParams(-1, -2))
+        val mine = who == "Você"
+        val view = label("$who\n$text", 15f, Color.WHITE, false)
+        view.setPadding(dp(14), dp(11), dp(14), dp(11))
+        view.background = rounded(if (mine) Color.rgb(25, 91, 91) else panel, 16)
+        val params = LinearLayout.LayoutParams(if (mine) (resources.displayMetrics.widthPixels * 0.78f).toInt() else -1, -2)
+        params.gravity = if (mine) Gravity.END else Gravity.START; params.bottomMargin = dp(9)
+        chatLines.addView(view, params)
         chatScroll.post { chatScroll.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    private fun promptWithAgenda(): String {
+        val now = System.currentTimeMillis()
+        val formatter = SimpleDateFormat("EEE, dd/MM 'às' HH:mm", Locale("pt", "BR"))
+        val events = AgendaStore.all(this)
+        val upcoming = (0 until events.length()).mapNotNull { events.optJSONObject(it) }
+            .filter { it.optLong("time") >= now }.sortedBy { it.optLong("time") }.take(20)
+        val agenda = if (upcoming.isEmpty()) "A agenda local está vazia." else upcoming.joinToString("\n") { "• ${formatter.format(Date(it.optLong("time")))} — ${it.optString("title")}" }
+        return "$systemPrompt\n\nAgenda local do usuário (somente leitura):\n$agenda"
+    }
+
+    private fun explainApiError(code: Int, raw: String): String {
+        val detail = try { JSONObject(raw).optJSONObject("error")?.optString("message").orEmpty() } catch (_: Exception) { "" }
+        return when (code) {
+            401 -> "A Groq recusou a chave (401). Confira se ela foi copiada inteira, sem espaços, se ainda está ativa e se começa com gsk_. Uma chave do Grok/xAI não serve. Gere outra em console.groq.com se necessário."
+            403 -> "A Groq bloqueou esta solicitação (403). Confira o acesso da chave/modelo na sua conta Groq. ${detail.take(180)}"
+            429 -> "O limite gratuito da Groq foi atingido por enquanto (429). Aguarde e tente novamente. ${detail.take(140)}"
+            else -> "A Groq respondeu com erro $code. ${detail.take(220)}"
+        }
     }
 
     private fun chooseDate() {
@@ -224,9 +342,14 @@ class MainActivity : Activity() {
 
     private fun button(text: String, action: () -> Unit): Button = Button(this).apply {
         this.text = text
-        setTextColor(Color.BLACK)
-        setBackgroundColor(cyan)
+        setTextColor(Color.rgb(8, 24, 34))
+        background = rounded(cyan, 14)
+        isAllCaps = false
         setOnClickListener { action() }
+    }
+
+    private fun rounded(color: Int, radius: Int): GradientDrawable = GradientDrawable().apply {
+        setColor(color); cornerRadius = dp(radius).toFloat()
     }
 
     private fun label(text: String, size: Float, color: Int, bold: Boolean): TextView = TextView(this).apply {
@@ -236,3 +359,4 @@ class MainActivity : Activity() {
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 }
+

@@ -31,3 +31,4 @@ Os arquivos `desktop/GART.py` e `desktop/gart_calendar.py` formam a versão para
 - A sincronização pela internet ainda depende de uma conta do GART e de um projeto de nuvem. A chave Groq só autentica chamadas à Groq; ela não identifica uma conta do GART nem contém o histórico.
 - Até a nuvem ser configurada, a agenda e o histórico do Android ficam neste aparelho, e a agenda do Windows fica no computador.
 - Não inclua a chave da Groq em código, arquivos do repositório ou secrets usados para embutir a chave no APK.
+
