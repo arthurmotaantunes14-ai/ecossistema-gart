@@ -232,12 +232,6 @@ class MainActivity : Activity() {
 
     private lateinit var agendaRows: LinearLayout
 
-    override fun onDestroy() {
-        textToSpeech?.stop()
-        textToSpeech?.shutdown()
-        super.onDestroy()
-    }
-
     private fun showPage(page: LinearLayout) {
         chatPage.visibility = if (page === chatPage) View.VISIBLE else View.GONE
         agendaPage.visibility = if (page === agendaPage) View.VISIBLE else View.GONE
@@ -547,6 +541,8 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        textToSpeech?.stop()
+        textToSpeech?.shutdown()
         super.onDestroy()
         CloudSync.stop()
     }
