@@ -8,12 +8,17 @@ import android.app.TimePickerDialog
 import android.app.AlarmManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.speech.RecognizerIntent
+import android.speech.tts.TextToSpeech
+import android.util.Base64
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
@@ -25,6 +30,7 @@ import android.widget.TextView
 import com.google.firebase.auth.FirebaseAuth
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.text.SimpleDateFormat
@@ -47,10 +53,14 @@ class MainActivity : Activity() {
     private lateinit var chatScroll: ScrollView
     private lateinit var keyStatus: TextView
     private lateinit var messageField: EditText
+    private lateinit var imageStatus: TextView
     private lateinit var chatNav: Button
     private lateinit var agendaNav: Button
     private lateinit var googleNav: Button
     private var apiKey = ""
+    private var selectedImageUri: Uri? = null
+    private var voiceOutputEnabled = false
+    private var textToSpeech: TextToSpeech? = null
     private lateinit var messages: JSONArray
     private val systemPrompt = "Você é o Gart, um assistente prestativo. Responda em português, com clareza e sem enrolar. Você pode criar lembretes na agenda local quando o usuário pedir explicitamente. Só crie se souber o título, a data e o horário; se faltar algum, pergunte antes. Nunca diga que criou se a ferramenta não confirmar. Quando receber resultados de busca, cite links e compare exatamente a mesma versão do produto, incluindo frete e data da consulta; não invente preços nem disponibilidade."
     private var sending = false
@@ -63,6 +73,9 @@ class MainActivity : Activity() {
         createNotificationChannel()
         ReminderScheduler.restore(this)
         apiKey = SecureStore.read(this, "groq_api_key").orEmpty()
+        textToSpeech = TextToSpeech(this) { status ->
+            if (status == TextToSpeech.SUCCESS) textToSpeech?.language = Locale("pt", "BR")
+        }
         messages = loadMessages()
         ensureChatMetadata()
         buildShell()
@@ -122,10 +135,19 @@ class MainActivity : Activity() {
             hint = "Pergunte ao Gart"; minLines = 1; maxLines = 4; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
             setTextColor(Color.rgb(35, 41, 52)); setHintTextColor(Color.rgb(143, 150, 161)); background = null; setPadding(dp(8), dp(8), dp(8), dp(8))
         }
+        inputRow.addView(button("＋") { chooseImage() }, LinearLayout.LayoutParams(dp(38), dp(42)))
         inputRow.addView(messageField, LinearLayout.LayoutParams(0, -2, 1f))
-        inputRow.addView(accentButton("➤") { sendMessage() }, LinearLayout.LayoutParams(dp(46), dp(46)))
+        inputRow.addView(button("🎙️") { startVoiceInput() }, LinearLayout.LayoutParams(dp(38), dp(42)))
+        inputRow.addView(button("🔈") { toggleVoiceOutput(it as Button) }, LinearLayout.LayoutParams(dp(38), dp(42)))
+        inputRow.addView(accentButton("➤") { sendMessage() }, LinearLayout.LayoutParams(dp(42), dp(42)))
+        imageStatus = label("Imagem anexada · toque para remover", 12f, cyan, true).apply {
+            visibility = View.GONE
+            setOnClickListener { selectedImageUri = null; visibility = View.GONE }
+        }
         val composeParams = LinearLayout.LayoutParams(-1, -2); composeParams.topMargin = dp(8)
-        page.addView(inputRow, composeParams)
+        page.addView(imageStatus, composeParams)
+        val inputParams = LinearLayout.LayoutParams(-1, -2); inputParams.topMargin = dp(5)
+        page.addView(inputRow, inputParams)
         return page
     }
 
@@ -208,6 +230,12 @@ class MainActivity : Activity() {
 
     private lateinit var agendaRows: LinearLayout
 
+    override fun onDestroy() {
+        textToSpeech?.stop()
+        textToSpeech?.shutdown()
+        super.onDestroy()
+    }
+
     private fun showPage(page: LinearLayout) {
         chatPage.visibility = if (page === chatPage) View.VISIBLE else View.GONE
         agendaPage.visibility = if (page === agendaPage) View.VISIBLE else View.GONE
@@ -218,34 +246,134 @@ class MainActivity : Activity() {
         listOf(chatNav, agendaNav, googleNav).forEach { it.setTextColor(if (it.isSelected) Color.WHITE else Color.rgb(61, 69, 83)); it.background = rounded(if (it.isSelected) cyan else Color.rgb(238, 240, 245), 14) }
     }
 
+    private fun chooseImage() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "image/*"
+        }
+        try { startActivityForResult(intent, 302) }
+        catch (_: Exception) { addChatLine("Gart", "Não consegui abrir a galeria neste aparelho.") }
+    }
+
+    private fun startVoiceInput() {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-BR")
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Fale com o Gart")
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        }
+        try { startActivityForResult(intent, 303) }
+        catch (_: Exception) { addChatLine("Gart", "Este aparelho não tem um serviço de reconhecimento de voz disponível.") }
+    }
+
+    private fun toggleVoiceOutput(button: Button) {
+        voiceOutputEnabled = !voiceOutputEnabled
+        button.text = if (voiceOutputEnabled) "🔊" else "🔈"
+        if (!voiceOutputEnabled) textToSpeech?.stop()
+        else addChatLine("Gart", "Leitura em voz alta ativada.")
+    }
+
+    private fun speakResponse(text: String) {
+        if (voiceOutputEnabled && text.isNotBlank()) {
+            textToSpeech?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "gart-response")
+        }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode != RESULT_OK) return
+        when (requestCode) {
+            302 -> {
+                selectedImageUri = data?.data
+                imageStatus.visibility = if (selectedImageUri == null) View.GONE else View.VISIBLE
+            }
+            303 -> {
+                val phrase = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty()
+                if (phrase.isNotBlank()) {
+                    messageField.setText(phrase)
+                    sendMessage()
+                } else addChatLine("Gart", "Não consegui entender o áudio. Tente falar de novo.")
+            }
+        }
+    }
+
+    private fun encodeImageAsDataUrl(uri: Uri): String {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            ?: throw IllegalStateException("Não consegui abrir essa imagem.")
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw IllegalStateException("O arquivo escolhido não parece ser uma imagem.")
+        var sample = 1
+        while (bounds.outWidth / sample > 2048 || bounds.outHeight / sample > 2048) sample *= 2
+        val options = BitmapFactory.Options().apply { inSampleSize = sample }
+        var bitmap = contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
+            ?: throw IllegalStateException("Não consegui ler essa imagem.")
+        val longest = maxOf(bitmap.width, bitmap.height)
+        if (longest > 1600) {
+            val scale = 1600f / longest
+            val resized = Bitmap.createScaledBitmap(bitmap, (bitmap.width * scale).toInt().coerceAtLeast(1), (bitmap.height * scale).toInt().coerceAtLeast(1), true)
+            if (resized !== bitmap) bitmap.recycle()
+            bitmap = resized
+        }
+        val bytes = ByteArrayOutputStream().use { out ->
+            bitmap.compress(Bitmap.CompressFormat.JPEG, 82, out)
+            out.toByteArray()
+        }
+        bitmap.recycle()
+        return "data:image/jpeg;base64," + Base64.encodeToString(bytes, Base64.NO_WRAP)
+    }
+
+    private fun apiMessage(stored: JSONObject): JSONObject {
+        val role = stored.optString("role")
+        val clean = JSONObject().put("role", role)
+        if (role == "tool") {
+            clean.put("tool_call_id", stored.optString("tool_call_id"))
+            clean.put("content", stored.opt("content") ?: JSONObject.NULL)
+        } else {
+            clean.put("content", stored.opt("content") ?: JSONObject.NULL)
+            if (role == "assistant" && stored.has("tool_calls")) clean.put("tool_calls", stored.optJSONArray("tool_calls"))
+        }
+        return clean
+    }
+
     private fun sendMessage() {
         if (sending) { addChatLine("Gart", "Aguarde a resposta anterior terminar."); return }
         val prompt = messageField.text.toString().trim()
+        val imageToSend = selectedImageUri
         if (apiKey.isBlank()) { addChatLine("Aviso", "Informe e salve sua chave Groq acima."); return }
         if (!apiKey.startsWith("gsk_")) { addChatLine("Chave da Groq", "A chave salva não parece ser da Groq. Toque em ‘Trocar chave’ e use uma chave gsk_ criada em console.groq.com."); return }
-        if (prompt.isBlank()) return
-        addChatLine("Você", prompt)
+        if (prompt.isBlank() && imageToSend == null) return
+        val userText = prompt.ifBlank { "Descreva esta imagem." }
+        addChatLine("Você", if (imageToSend == null) userText else "$userText\\n[Imagem anexada]")
         messageField.text.clear()
-        appendChatMessage("user", prompt)
+        selectedImageUri = null
+        imageStatus.visibility = View.GONE
+        appendChatMessage("user", if (imageToSend == null) userText else "$userText\\n[Imagem anexada]")
         val requestMessages = JSONArray().put(JSONObject().put("role", "system").put("content", promptWithAgenda(prompt)))
-        for (i in 1 until messages.length()) requestMessages.put(messages.optJSONObject(i))
+        for (i in 1 until messages.length()) messages.optJSONObject(i)?.let { requestMessages.put(apiMessage(it)) }
         sending = true
         Thread {
             var result: String
             try {
                 val workingMessages = JSONArray(requestMessages.toString())
+                val imageDataUrl = imageToSend?.let { encodeImageAsDataUrl(it) }
+                if (imageDataUrl != null) {
+                    val userMessage = workingMessages.optJSONObject(workingMessages.length() - 1)
+                    userMessage.put("content", JSONArray()
+                        .put(JSONObject().put("type", "text").put("text", userText))
+                        .put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", imageDataUrl))))
+                }
                 var completed = false
                 var actionConfirmation = ""
                 result = ""
                 repeat(3) {
                     if (completed) return@repeat
-                    val assistantMessage = groqChat(workingMessages, shouldSearchWeb(prompt))
+                    val assistantMessage = groqChat(workingMessages, shouldSearchWeb(prompt) && imageDataUrl == null, imageDataUrl != null)
                     val calls = assistantMessage.optJSONArray("tool_calls")
                     if (calls == null || calls.length() == 0) {
                         result = assistantMessage.optString("content", "").ifBlank { actionConfirmation.ifBlank { "Pronto." } }
                         completed = true
                     } else {
-                        workingMessages.put(assistantMessage)
+                        workingMessages.put(apiMessage(assistantMessage))
                         for (i in 0 until calls.length()) {
                             val call = calls.optJSONObject(i) ?: continue
                             val callId = call.optString("id")
@@ -270,11 +398,11 @@ class MainActivity : Activity() {
                 result = e.message ?: "Falha de conexão. Confira a internet e tente novamente."
             }
             saveMessages()
-            runOnUiThread { sending = false; addChatLine("Gart", result) }
+            runOnUiThread { sending = false; addChatLine("Gart", result); speakResponse(result) }
         }.start()
     }
 
-    private fun groqChat(requestMessages: JSONArray, searchWeb: Boolean): JSONObject {
+    private fun groqChat(requestMessages: JSONArray, searchWeb: Boolean, hasImage: Boolean): JSONObject {
         val reminderTool = JSONObject()
             .put("type", "function")
             .put("function", JSONObject()
@@ -290,7 +418,7 @@ class MainActivity : Activity() {
         val tools = JSONArray().put(reminderTool)
         if (searchWeb) tools.put(JSONObject().put("type", "browser_search"))
         val body = JSONObject()
-            .put("model", "openai/gpt-oss-20b")
+            .put("model", if (hasImage) "qwen/qwen3.8-27b" else "openai/gpt-oss-20b")
             .put("messages", requestMessages)
             .put("tools", tools)
             .put("tool_choice", "auto")
