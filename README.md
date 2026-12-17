@@ -14,6 +14,9 @@ O resultado é um APK debug para instalar e experimentar. Ele não precisa de Py
 ## Recursos deste primeiro corte
 
 - Chat Android chamando a API da Groq por HTTPS.
+- Mensagens de erro da API separadas por tipo, com orientação própria para chave inválida, acesso ao modelo e limite gratuito.
+- A agenda local só é incluída no pedido à Groq quando a pergunta fala de agenda, lembrete, compromisso ou eventos.
+- Interface móvel renovada com contraste maior e mensagens em balões.
 - Chave Groq pedida dentro do app e guardada cifrada no armazenamento protegido do Android.
 - Histórico do chat guardado cifrado no aparelho, para continuar depois de fechar o app.
 - Agenda local de eventos, notificações, vibração e reagendamento após reiniciar o aparelho.
@@ -30,5 +33,6 @@ Os arquivos `desktop/GART.py` e `desktop/gart_calendar.py` formam a versão para
 - E-mail, Google Calendar e OAuth ficam para uma etapa futura, conforme combinado.
 - A sincronização pela internet ainda depende de uma conta do GART e de um projeto de nuvem. A chave Groq só autentica chamadas à Groq; ela não identifica uma conta do GART nem contém o histórico.
 - Até a nuvem ser configurada, a agenda e o histórico do Android ficam neste aparelho, e a agenda do Windows fica no computador.
+- O contexto da agenda não é sincronizado nem enviado em toda mensagem; ele só acompanha perguntas sobre a agenda para a Groq conseguir respondê-las.
 - Não inclua a chave da Groq em código, arquivos do repositório ou secrets usados para embutir a chave no APK.
 
