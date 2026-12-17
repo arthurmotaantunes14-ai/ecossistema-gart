@@ -14,7 +14,8 @@ O resultado é um APK debug para instalar e experimentar. Ele não precisa de Py
 ## Recursos deste primeiro corte
 
 - Chat Android chamando a API da Groq por HTTPS.
-- Campo de chave da Groq mantido só na memória enquanto o app está aberto.
+- Chave Groq pedida dentro do app e guardada cifrada no armazenamento protegido do Android.
+- Histórico do chat guardado cifrado no aparelho, para continuar depois de fechar o app.
 - Agenda local de eventos, notificações, vibração e reagendamento após reiniciar o aparelho.
 - A opção de permitir alarmes exatos abre as configurações do Android; o usuário decide. Sem essa permissão, o Android pode atrasar alertas para economizar bateria.
 - Agenda simples também disponível na versão Windows em `desktop/`.
@@ -22,12 +23,11 @@ O resultado é um APK debug para instalar e experimentar. Ele não precisa de Py
 
 ## Configuração da versão Windows
 
-Os arquivos `desktop/GART.py` e `desktop/gart_calendar.py` formam a versão para computador. Configure a variável de ambiente `GROQ_API_KEY` com sua chave antes de abrir o GART. A chave não é guardada no repositório.
+Os arquivos `desktop/GART.py` e `desktop/gart_calendar.py` formam a versão para computador. Configure `GROQ_API_KEY` no Windows ou digite a chave dentro da janela do GART quando abrir o programa manualmente. O GART não está configurado para iniciar junto com o Windows. A chave digitada não é guardada em arquivo nem no repositório.
 
 ## Limites atuais e próximas etapas
 
 - E-mail, Google Calendar e OAuth ficam para uma etapa futura, conforme combinado.
-- O calendário do celular e o do computador ainda são locais e não sincronizam entre si.
-- A ligação contínua entre computador e celular pela rede Wi-Fi pede um serviço local seguro no computador; o Actions não fornece essa conexão. O computador precisaria estar ligado e o app Android precisaria usar execução em segundo plano, sujeita aos limites de bateria do Android.
+- A sincronização pela internet ainda depende de uma conta do GART e de um projeto de nuvem. A chave Groq só autentica chamadas à Groq; ela não identifica uma conta do GART nem contém o histórico.
+- Até a nuvem ser configurada, a agenda e o histórico do Android ficam neste aparelho, e a agenda do Windows fica no computador.
 - Não inclua a chave da Groq em código, arquivos do repositório ou secrets usados para embutir a chave no APK.
-
