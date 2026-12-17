@@ -150,11 +150,28 @@ class MainActivity : Activity() {
         page.addView(label("Prepare um e-mail e escolha a conta no Gmail. O Gart não lê sua caixa de entrada.", 14f, Color.rgb(105, 113, 128), false).apply { setPadding(dp(4), 0, dp(4), dp(14)) })
         val recipient = EditText(this).apply { hint = "Para (e-mail)"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS; setSingleLine(true) }
         val subject = EditText(this).apply { hint = "Assunto"; setSingleLine(true) }
+        val request = EditText(this).apply { hint = "O que você quer dizer no e-mail?"; minLines = 2; maxLines = 3; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES }
         val body = EditText(this).apply { hint = "Escreva sua mensagem"; minLines = 7; gravity = Gravity.TOP; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES }
-        listOf(recipient, subject, body).forEach { field ->
+        listOf(recipient, subject, request, body).forEach { field ->
             field.setTextColor(Color.rgb(35, 41, 52)); field.setHintTextColor(Color.rgb(143, 150, 161)); field.background = rounded(panel, 16); field.setPadding(dp(14), dp(12), dp(14), dp(12))
-            val params = LinearLayout.LayoutParams(-1, if (field === body) 0 else -2, if (field === body) 1f else 0f); params.bottomMargin = dp(10); page.addView(field, params)
+            val params = LinearLayout.LayoutParams(-1, if (field === body) 0 else -2, if (field === body) 1f else 0f); params.bottomMargin = dp(8); page.addView(field, params)
         }
+        page.addView(button("Rascunhar com Gart") {
+            val idea = request.text.toString().trim()
+            if (idea.isBlank()) { request.error = "Descreva o que você quer comunicar"; return@button }
+            val subjectHint = subject.text.toString().trim()
+            val button = it as Button
+            button.isEnabled = false; button.text = "Escrevendo…"
+            Thread {
+                val draft = try { generateEmailDraft(idea, subjectHint) } catch (e: Exception) { "ERRO: ${e.message ?: "Não consegui criar o rascunho."}" }
+                runOnUiThread {
+                    button.isEnabled = true; button.text = "Rascunhar com Gart"
+                    if (draft.startsWith("ERRO: ")) AlertDialog.Builder(this).setMessage(draft.removePrefix("ERRO: ")).setPositiveButton("OK", null).show()
+                    else body.setText(draft)
+                }
+            }.start()
+        }, LinearLayout.LayoutParams(-1, dp(44)))
+        val draftSpace = View(this); page.addView(draftSpace, LinearLayout.LayoutParams(1, dp(8)))
         page.addView(accentButton("Abrir no Gmail") {
             val address = recipient.text.toString().trim()
             val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:"))
@@ -165,6 +182,25 @@ class MainActivity : Activity() {
             catch (_: Exception) { AlertDialog.Builder(this).setMessage("Não encontrei um app de e-mail. Instale ou configure o Gmail e tente novamente.").setPositiveButton("OK", null).show() }
         }, LinearLayout.LayoutParams(-1, dp(48)))
         return page
+    }
+
+    private fun generateEmailDraft(idea: String, subjectHint: String): String {
+        if (apiKey.isBlank()) throw IllegalStateException("Configure sua chave Groq no Chat antes de pedir um rascunho.")
+        val messages = JSONArray()
+            .put(JSONObject().put("role", "system").put("content", "Escreva apenas o corpo de um e-mail em português, natural e adequado ao contexto. Não invente fatos, nomes ou compromissos. Não inclua assunto, destinatário, comentários nem aspas. O usuário revisará o texto antes de enviar."))
+            .put(JSONObject().put("role", "user").put("content", "Assunto informado (se houver): $subjectHint\nPedido: $idea"))
+        val body = JSONObject().put("model", "openai/gpt-oss-20b").put("messages", messages).put("temperature", 0.4)
+        val connection = (URL("https://api.groq.com/openai/v1/chat/completions").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"; connectTimeout = 20000; readTimeout = 60000; doOutput = true
+            setRequestProperty("Authorization", "Bearer $apiKey")
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+        }
+        connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+        val code = connection.responseCode
+        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+        val raw = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+        if (code !in 200..299) throw IllegalStateException(explainApiError(code, raw))
+        return JSONObject(raw).getJSONArray("choices").getJSONObject(0).getJSONObject("message").optString("content").trim().ifBlank { throw IllegalStateException("A Groq retornou um rascunho vazio.") }
     }
 
     private lateinit var agendaRows: LinearLayout
