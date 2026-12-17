@@ -37,6 +37,16 @@ O resultado é um APK debug para instalar e experimentar. Ele não precisa de Py
 - Sincronização Android opcional via Firebase Authentication (e-mail/senha) e Firestore, restrita por UID às coleções de chat e agenda da própria conta.
 - Na primeira ativação, o app pede consentimento para enviar o histórico e os eventos locais. Desativar interrompe novas sincronizações, mas não apaga dados já enviados ao Firestore.
 
+## Executável para Windows
+
+1. Abra **Actions → Gerar executável do GART para Windows**.
+2. Escolha a execução mais recente concluída e baixe o artefato **GART-Windows-exe**.
+3. Extraia o ZIP e abra `Gart.exe`. Python não precisa ser instalado no computador.
+
+O app pede a chave Groq numa caixa protegida quando abrir, a menos que `GROQ_API_KEY` já esteja configurada no Windows. A chave fica apenas na memória daquela sessão. O histórico e a agenda do computador ficam em `%APPDATA%\\GART`.
+
+A mesma chave Groq permite que os dois aparelhos usem o mesmo projeto Groq, mas **não identifica uma conta GART e não sincroniza conversas**. O app de computador ainda precisa da integração Firebase e do login GART antes de poder compartilhar histórico e agenda com o celular. Não coloque a senha Firebase no campo da chave Groq.
+
 ## Configuração da versão Windows
 
 Os arquivos `desktop/GART.py` e `desktop/gart_calendar.py` formam a versão para computador. Configure `GROQ_API_KEY` no Windows ou digite a chave dentro da janela do GART quando abrir o programa manualmente. O GART não está configurado para iniciar junto com o Windows. A chave digitada não é guardada em arquivo nem no repositório.
