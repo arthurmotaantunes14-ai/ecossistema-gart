@@ -6,8 +6,9 @@ import asyncio
 import tempfile
 import threading
 import subprocess
+import sys
 import tkinter as tk
-from tkinter import scrolledtext
+from tkinter import scrolledtext, simpledialog
 from gart_calendar import GartCalendar
 
 # Tenta carregar a biblioteca da OpenAI
@@ -59,7 +60,12 @@ class GartApp:
         self.root.configure(bg="#121214")
 
         # Configurações da API
-        self.API_KEY = GROQ_API_KEY
+        self.API_KEY = GROQ_API_KEY or simpledialog.askstring(
+            "GART — chave da Groq",
+            "Digite sua chave pessoal da Groq. Ela ficará apenas na memória desta sessão:",
+            show="*",
+            parent=self.root,
+        ) or ""
         self.MODELO = "openai/gpt-oss-20b"
         self.client = None
 
@@ -76,7 +82,12 @@ class GartApp:
         )
 
         # Arquivo JSON oculto para guardar todas as conversas entre sessões
-        self.pasta_base = os.path.dirname(os.path.abspath(__file__))
+        self.diretorio_app = os.path.dirname(os.path.abspath(sys.executable)) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))
+        if os.name == "nt":
+            self.pasta_base = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "GART")
+        else:
+            self.pasta_base = os.path.join(os.path.expanduser("~"), ".gart")
+        os.makedirs(self.pasta_base, exist_ok=True)
         self.agenda = GartCalendar(self.root, self.pasta_base)
         self.arquivo_memoria_json = os.path.join(self.pasta_base, ".gart_memoria.json")
         self.historico = self.carregar_memoria_json()
@@ -498,7 +509,7 @@ class GartApp:
         if not nome_alvo:
             return None
         nome_alvo_limpo = nome_alvo.strip(" .,'\"`").lower()
-        diretorio_atual = os.path.dirname(os.path.abspath(__file__))
+        diretorio_atual = self.diretorio_app
 
         if os.path.exists(nome_alvo_limpo):
             return os.path.abspath(nome_alvo_limpo)
@@ -548,7 +559,7 @@ class GartApp:
             sub_comando = comando.replace("@computador", "").strip()
             sub_lower = sub_comando.lower()
 
-            pasta_atual_script = os.path.dirname(os.path.abspath(__file__))
+            pasta_atual_script = self.diretorio_app
             pasta_usuario = os.path.expanduser("~")
 
             # 1. CRIAR PASTA
