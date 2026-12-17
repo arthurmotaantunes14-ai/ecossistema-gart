@@ -2,6 +2,11 @@ name: Gerar APK do GART
 
 on:
   push:
+    paths:
+      - 'app/**'
+      - 'build.gradle.kts'
+      - 'settings.gradle.kts'
+      - '.github/workflows/**'
   workflow_dispatch:
 
 permissions:
@@ -32,3 +37,4 @@ jobs:
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
+
