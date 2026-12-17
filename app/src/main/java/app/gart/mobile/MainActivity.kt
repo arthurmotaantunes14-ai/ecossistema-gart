@@ -148,8 +148,8 @@ class MainActivity : Activity() {
         val page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
         page.addView(label("Google", 23f, Color.rgb(36, 43, 56), true).apply { setPadding(dp(4), dp(12), 0, dp(4)) })
         page.addView(label("Prepare um e-mail e escolha a conta no Gmail. O Gart não lê sua caixa de entrada.", 14f, Color.rgb(105, 113, 128), false).apply { setPadding(dp(4), 0, dp(4), dp(14)) })
-        val recipient = EditText(this).apply { hint = "Para (e-mail)"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS; singleLine = true }
-        val subject = EditText(this).apply { hint = "Assunto"; singleLine = true }
+        val recipient = EditText(this).apply { hint = "Para (e-mail)"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS; setSingleLine(true) }
+        val subject = EditText(this).apply { hint = "Assunto"; setSingleLine(true) }
         val body = EditText(this).apply { hint = "Escreva sua mensagem"; minLines = 7; gravity = Gravity.TOP; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES }
         listOf(recipient, subject, body).forEach { field ->
             field.setTextColor(Color.rgb(35, 41, 52)); field.setHintTextColor(Color.rgb(143, 150, 161)); field.background = rounded(panel, 16); field.setPadding(dp(14), dp(12), dp(14), dp(12))
