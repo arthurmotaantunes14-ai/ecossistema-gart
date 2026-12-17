@@ -54,6 +54,7 @@ class MainActivity : Activity() {
     private lateinit var keyStatus: TextView
     private lateinit var messageField: EditText
     private lateinit var imageStatus: TextView
+    private lateinit var voiceOutputButton: Button
     private lateinit var chatNav: Button
     private lateinit var agendaNav: Button
     private lateinit var googleNav: Button
@@ -138,7 +139,8 @@ class MainActivity : Activity() {
         inputRow.addView(button("＋") { chooseImage() }, LinearLayout.LayoutParams(dp(38), dp(42)))
         inputRow.addView(messageField, LinearLayout.LayoutParams(0, -2, 1f))
         inputRow.addView(button("🎙️") { startVoiceInput() }, LinearLayout.LayoutParams(dp(38), dp(42)))
-        inputRow.addView(button("🔈") { toggleVoiceOutput(it as Button) }, LinearLayout.LayoutParams(dp(38), dp(42)))
+        voiceOutputButton = button("🔈") { toggleVoiceOutput() }
+        inputRow.addView(voiceOutputButton, LinearLayout.LayoutParams(dp(38), dp(42)))
         inputRow.addView(accentButton("➤") { sendMessage() }, LinearLayout.LayoutParams(dp(42), dp(42)))
         imageStatus = label("Imagem anexada · toque para remover", 12f, cyan, true).apply {
             visibility = View.GONE
@@ -266,9 +268,9 @@ class MainActivity : Activity() {
         catch (_: Exception) { addChatLine("Gart", "Este aparelho não tem um serviço de reconhecimento de voz disponível.") }
     }
 
-    private fun toggleVoiceOutput(button: Button) {
+    private fun toggleVoiceOutput() {
         voiceOutputEnabled = !voiceOutputEnabled
-        button.text = if (voiceOutputEnabled) "🔊" else "🔈"
+        voiceOutputButton.text = if (voiceOutputEnabled) "🔊" else "🔈"
         if (!voiceOutputEnabled) textToSpeech?.stop()
         else addChatLine("Gart", "Leitura em voz alta ativada.")
     }
@@ -343,11 +345,11 @@ class MainActivity : Activity() {
         if (!apiKey.startsWith("gsk_")) { addChatLine("Chave da Groq", "A chave salva não parece ser da Groq. Toque em ‘Trocar chave’ e use uma chave gsk_ criada em console.groq.com."); return }
         if (prompt.isBlank() && imageToSend == null) return
         val userText = prompt.ifBlank { "Descreva esta imagem." }
-        addChatLine("Você", if (imageToSend == null) userText else "$userText\\n[Imagem anexada]")
+        addChatLine("Você", if (imageToSend == null) userText else "$userText\n[Imagem anexada]")
         messageField.text.clear()
         selectedImageUri = null
         imageStatus.visibility = View.GONE
-        appendChatMessage("user", if (imageToSend == null) userText else "$userText\\n[Imagem anexada]")
+        appendChatMessage("user", if (imageToSend == null) userText else "$userText\n[Imagem anexada]")
         val requestMessages = JSONArray().put(JSONObject().put("role", "system").put("content", promptWithAgenda(prompt)))
         for (i in 1 until messages.length()) messages.optJSONObject(i)?.let { requestMessages.put(apiMessage(it)) }
         sending = true
