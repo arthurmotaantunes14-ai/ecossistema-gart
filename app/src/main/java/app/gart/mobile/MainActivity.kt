@@ -22,6 +22,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import com.google.firebase.auth.FirebaseAuth
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -63,7 +64,9 @@ class MainActivity : Activity() {
         ReminderScheduler.restore(this)
         apiKey = SecureStore.read(this, "groq_api_key").orEmpty()
         messages = loadMessages()
+        ensureChatMetadata()
         buildShell()
+        startSyncIfAllowed()
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 301)
         }
@@ -130,7 +133,7 @@ class MainActivity : Activity() {
         val page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
         val heading = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(4), dp(8), dp(4), dp(12)) }
         heading.addView(label("Sua agenda", 22f, Color.rgb(36, 43, 56), true))
-        heading.addView(label("Os lembretes ficam salvos neste aparelho.", 13f, Color.rgb(115, 123, 137), false).apply { setPadding(0, dp(3), 0, 0) })
+        heading.addView(label("Salvos neste aparelho; com sincronização ativa, também na sua conta Gart.", 13f, Color.rgb(115, 123, 137), false).apply { setPadding(0, dp(3), 0, 0) })
         page.addView(heading)
         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         actions.addView(accentButton("＋ Novo lembrete") { chooseDate() }, LinearLayout.LayoutParams(0, dp(46), 1f))
@@ -223,8 +226,7 @@ class MainActivity : Activity() {
         if (prompt.isBlank()) return
         addChatLine("Você", prompt)
         messageField.text.clear()
-        messages.put(JSONObject().put("role", "user").put("content", prompt))
-        saveMessages()
+        appendChatMessage("user", prompt)
         val requestMessages = JSONArray().put(JSONObject().put("role", "system").put("content", promptWithAgenda(prompt)))
         for (i in 1 until messages.length()) requestMessages.put(messages.optJSONObject(i))
         sending = true
@@ -263,7 +265,7 @@ class MainActivity : Activity() {
                 }
                 if (!completed && actionConfirmation.isBlank()) result = "Não consegui concluir essa ação. Tente dizer o título, a data e o horário do lembrete."
                 else if (!completed) result = actionConfirmation
-                messages.put(JSONObject().put("role", "assistant").put("content", result))
+                appendChatMessage("assistant", result)
             } catch (e: Exception) {
                 result = e.message ?: "Falha de conexão. Confira a internet e tente novamente."
             }
@@ -314,10 +316,109 @@ class MainActivity : Activity() {
     private fun showPreferencesDialog() {
         val field = EditText(this).apply { hint = "Como prefere ser chamado? (opcional)"; setSingleLine(true); setText(SecureStore.read(this@MainActivity, "local_profile_name").orEmpty()) }
         AlertDialog.Builder(this).setTitle("Preferências do Gart")
-            .setMessage("Esse nome fica salvo somente neste aparelho e ajuda a personalizar as respostas.")
+            .setMessage("Esse nome fica salvo somente neste aparelho e ajuda a personalizar as respostas.\n\nA sincronização opcional usa sua conta Gart e envia histórico e agenda ao Firestore.")
             .setView(field).setNegativeButton("Cancelar", null)
             .setPositiveButton("Salvar") { _, _ -> SecureStore.write(this, "local_profile_name", field.text.toString().trim().take(40)) }
+            .setNeutralButton("Conta e sincronização") { _, _ -> showCloudAccountDialog() }
             .show()
+    }
+
+    private fun showCloudAccountDialog() {
+        if (!CloudSync.isConfigured(this)) {
+            AlertDialog.Builder(this).setTitle("Configuração Firebase pendente")
+                .setMessage("Este APK ainda não inclui a configuração deste projeto Firebase. O histórico e a agenda continuam salvos somente neste aparelho.")
+                .setPositiveButton("OK", null).show()
+            return
+        }
+        val auth = FirebaseAuth.getInstance()
+        val user = auth.currentUser
+        if (user != null) {
+            val optedIn = getSharedPreferences("gart_cloud", MODE_PRIVATE).getBoolean("sync_${user.uid}", false)
+            AlertDialog.Builder(this).setTitle("Conta Gart")
+                .setMessage("Conectado como ${user.email.orEmpty()}\nSincronização: ${if (optedIn) "ativada" else "desativada"}")
+                .setNeutralButton(if (optedIn) "Desativar sync" else "Ativar sync") { _, _ ->
+                    if (optedIn) {
+                        getSharedPreferences("gart_cloud", MODE_PRIVATE).edit().putBoolean("sync_${user.uid}", false).apply()
+                        CloudSync.stop()
+                        AlertDialog.Builder(this).setMessage("A sincronização foi desativada. Os dados que já foram enviados permanecem na sua conta Firebase.").setPositiveButton("OK", null).show()
+                    } else confirmCloudSync(user.uid)
+                }
+                .setNegativeButton("Sair da conta") { _, _ ->
+                    CloudSync.stop()
+                    auth.signOut()
+                    AlertDialog.Builder(this).setMessage("Você saiu. Os dados locais continuam neste aparelho.").setPositiveButton("OK", null).show()
+                }
+                .setPositiveButton("Fechar", null).show()
+            return
+        }
+        val email = EditText(this).apply { hint = "E-mail"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS; setSingleLine(true) }
+        val password = EditText(this).apply { hint = "Senha (mínimo de 6 caracteres)"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD; setSingleLine(true) }
+        val fields = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0); addView(email); addView(password) }
+        AlertDialog.Builder(this).setTitle("Entrar ou criar conta Gart")
+            .setMessage("Esta conta é separada do Google e serve para sincronizar histórico e agenda entre aparelhos. A chave Groq não é enviada.")
+            .setView(fields)
+            .setNegativeButton("Cancelar", null)
+            .setNeutralButton("Criar conta", null)
+            .setPositiveButton("Entrar", null)
+            .create().also { dialog ->
+                dialog.setOnShowListener {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { authenticateCloud(auth, email.text.toString(), password.text.toString(), false) }
+                    dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { authenticateCloud(auth, email.text.toString(), password.text.toString(), true) }
+                }
+                dialog.show()
+            }
+    }
+
+    private fun authenticateCloud(auth: FirebaseAuth, email: String, password: String, create: Boolean) {
+        val address = email.trim()
+        if (address.isBlank() || password.length < 6) {
+            AlertDialog.Builder(this).setMessage("Informe um e-mail válido e uma senha com pelo menos 6 caracteres.").setPositiveButton("OK", null).show()
+            return
+        }
+        val task = if (create) auth.createUserWithEmailAndPassword(address, password) else auth.signInWithEmailAndPassword(address, password)
+        task.addOnSuccessListener { result ->
+            val uid = result.user?.uid ?: return@addOnSuccessListener
+            confirmCloudSync(uid)
+        }.addOnFailureListener { error ->
+            AlertDialog.Builder(this).setMessage("Não consegui ${if (create) "criar a conta" else "entrar"}: ${error.localizedMessage ?: "verifique os dados e tente novamente."}")
+                .setPositiveButton("OK", null).show()
+        }
+    }
+
+    private fun confirmCloudSync(uid: String) {
+        AlertDialog.Builder(this).setTitle("Ativar sincronização?")
+            .setMessage("O Gart vai enviar seu histórico de chat e eventos da agenda para o Firestore deste projeto, para sincronizar seus aparelhos. A chave Groq fica somente local. Você pode desativar a sincronização depois.")
+            .setNegativeButton("Agora não", null)
+            .setPositiveButton("Ativar e sincronizar") { _, _ ->
+                getSharedPreferences("gart_cloud", MODE_PRIVATE).edit().putBoolean("sync_$uid", true).apply()
+                startCloudSync()
+            }.show()
+    }
+
+    private fun startSyncIfAllowed() {
+        val user = if (CloudSync.isConfigured(this)) FirebaseAuth.getInstance().currentUser else null
+        if (user != null && getSharedPreferences("gart_cloud", MODE_PRIVATE).getBoolean("sync_${user.uid}", false)) startCloudSync()
+    }
+
+    private fun startCloudSync() {
+        CloudSync.start(this, { history ->
+            messages = JSONArray().put(JSONObject().put("role", "system").put("content", systemPrompt))
+            for (i in 0 until history.length()) messages.put(history.optJSONObject(i))
+            val stored = JSONArray()
+            for (i in 1 until messages.length()) stored.put(messages.optJSONObject(i))
+            SecureStore.write(this, "chat_history", stored.toString())
+            if (::chatLines.isInitialized) {
+                chatLines.removeAllViews()
+                restoreChatLines()
+            }
+        }, {
+            if (::agendaRows.isInitialized) refreshAgenda()
+        })
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        CloudSync.stop()
     }
 
     private fun createReminderFromTool(args: JSONObject): Pair<Boolean, String> {
@@ -397,6 +498,26 @@ class MainActivity : Activity() {
             for (i in 1 until messages.length()) history.put(messages.optJSONObject(i))
             SecureStore.write(this, "chat_history", history.toString())
         } catch (_: Exception) { }
+    }
+
+    private fun ensureChatMetadata() {
+        for (i in 1 until messages.length()) {
+            val old = messages.optJSONObject(i) ?: continue
+            if (old.optString("id").isBlank() || !old.has("createdAt")) {
+                messages.put(i, JSONObject(old.toString())
+                    .put("id", old.optString("id").ifBlank { UUID.randomUUID().toString() })
+                    .put("createdAt", old.optLong("createdAt").takeIf { it > 0L } ?: System.currentTimeMillis()))
+            }
+        }
+        saveMessages()
+    }
+
+    private fun appendChatMessage(role: String, content: String) {
+        val item = JSONObject().put("id", UUID.randomUUID().toString()).put("role", role)
+            .put("content", content).put("createdAt", System.currentTimeMillis())
+        messages.put(item)
+        saveMessages()
+        CloudSync.syncMessage(item)
     }
 
     private fun restoreChatLines() {
