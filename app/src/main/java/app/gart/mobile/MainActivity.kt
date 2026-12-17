@@ -116,7 +116,7 @@ class MainActivity : Activity() {
         page.addView(chatScroll, LinearLayout.LayoutParams(-1, 0, 1f))
         val inputRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(8), dp(5), dp(5), dp(5)); background = rounded(panel, 24) }
         messageField = EditText(this).apply {
-            hint = "Pergunte ao GART"; minLines = 1; maxLines = 4; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            hint = "Pergunte ao Gart"; minLines = 1; maxLines = 4; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
             setTextColor(Color.rgb(35, 41, 52)); setHintTextColor(Color.rgb(143, 150, 161)); background = null; setPadding(dp(8), dp(8), dp(8), dp(8))
         }
         inputRow.addView(messageField, LinearLayout.LayoutParams(0, -2, 1f))
@@ -180,7 +180,7 @@ class MainActivity : Activity() {
     }
 
     private fun sendMessage() {
-        if (sending) { addChatLine("GART", "Aguarde a resposta anterior terminar."); return }
+        if (sending) { addChatLine("Gart", "Aguarde a resposta anterior terminar."); return }
         val prompt = messageField.text.toString().trim()
         if (apiKey.isBlank()) { addChatLine("Aviso", "Informe e salve sua chave Groq acima."); return }
         if (!apiKey.startsWith("gsk_")) { addChatLine("Chave da Groq", "A chave salva não parece ser da Groq. Toque em ‘Trocar chave’ e use uma chave gsk_ criada em console.groq.com."); return }
@@ -232,7 +232,7 @@ class MainActivity : Activity() {
                 result = e.message ?: "Falha de conexão. Confira a internet e tente novamente."
             }
             saveMessages()
-            runOnUiThread { sending = false; addChatLine("GART", result) }
+            runOnUiThread { sending = false; addChatLine("Gart", result) }
         }.start()
     }
 
@@ -334,7 +334,7 @@ class MainActivity : Activity() {
             SecureStore.write(this, "groq_api_key", candidate)
             apiKey = candidate
             updateKeyStatus()
-            addChatLine("GART", "Chave salva com proteção do Android.")
+            addChatLine("Gart", "Chave salva com proteção do Android.")
         } catch (_: Exception) {
             addChatLine("Erro", "Não consegui guardar a chave com segurança neste aparelho.")
         }
@@ -370,7 +370,7 @@ class MainActivity : Activity() {
         }
         for (i in 1 until messages.length()) {
             val message = messages.optJSONObject(i) ?: continue
-            val who = if (message.optString("role") == "user") "Você" else "GART"
+            val who = if (message.optString("role") == "user") "Você" else "Gart"
             addChatLine(who, message.optString("content"))
         }
     }
@@ -378,7 +378,7 @@ class MainActivity : Activity() {
     private fun addChatLine(who: String, text: String) {
         val mine = who == "Você"
         val bubble = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(15), dp(12), dp(15), dp(12)); background = rounded(if (mine) Color.rgb(232, 235, 255) else Color.TRANSPARENT, 18) }
-        bubble.addView(label(if (mine) "Você" else "GART", 11f, if (mine) Color.rgb(75, 81, 115) else Color.rgb(110, 117, 129), true))
+        bubble.addView(label(if (mine) "Você" else "Gart", 11f, if (mine) Color.rgb(75, 81, 115) else Color.rgb(110, 117, 129), true))
         bubble.addView(label(text, 15f, Color.rgb(37, 43, 54), false).apply { setPadding(0, dp(4), 0, 0) })
         val params = LinearLayout.LayoutParams(if (mine) (resources.displayMetrics.widthPixels * 0.82f).toInt() else -1, -2)
         params.gravity = if (mine) Gravity.END else Gravity.START; params.bottomMargin = dp(12)
@@ -388,7 +388,7 @@ class MainActivity : Activity() {
 
     private fun addWelcomeSuggestions() {
         val welcome = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(dp(10), dp(36), dp(10), dp(18)) }
-        welcome.addView(label("Olá! Eu sou o GART", 25f, Color.rgb(40, 45, 58), true).apply { gravity = Gravity.CENTER })
+        welcome.addView(label("Olá! Eu sou o Gart", 25f, Color.rgb(40, 45, 58), true).apply { gravity = Gravity.CENTER })
         welcome.addView(label("No que posso ajudar?", 16f, Color.rgb(119, 126, 139), false).apply { gravity = Gravity.CENTER; setPadding(0, dp(5), 0, dp(20)) })
         chatLines.addView(welcome, LinearLayout.LayoutParams(-1, -2))
         val suggestions = listOf("Me ajude a estudar", "O que tenho na agenda?", "Me dê ideias para um projeto")
@@ -410,7 +410,8 @@ class MainActivity : Activity() {
         val localDate = SimpleDateFormat("EEEE, yyyy-MM-dd HH:mm", Locale("pt", "BR")).format(Date(now))
         val profile = SecureStore.read(this, "local_profile_name").orEmpty().trim()
         val personalization = if (profile.isBlank()) "" else "\nO usuário prefere ser chamado de $profile. Use isso com naturalidade, sem repetir em toda resposta."
-        val basePrompt = "$systemPrompt$personalization\nData e hora atuais do aparelho: $localDate (${TimeZone.getDefault().id}). Para datas relativas como amanhã, use a data local do aparelho."
+        val webInstruction = if (shouldSearchWeb(userPrompt)) "\nUse a ferramenta Browser Search nesta resposta para conferir dados atuais. Em comparação de preços, informe loja, versão exata do produto, preço, frete quando disponível, horário da consulta e links das fontes. Se não encontrar preço verificável, diga isso claramente." else ""
+        val basePrompt = "$systemPrompt$personalization$webInstruction\nData e hora atuais do aparelho: $localDate (${TimeZone.getDefault().id}). Para datas relativas como amanhã, use a data local do aparelho."
         if (!asksAboutAgenda) return basePrompt
         val formatter = SimpleDateFormat("EEE, dd/MM 'às' HH:mm", Locale("pt", "BR"))
         val events = AgendaStore.all(this)
@@ -473,7 +474,7 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this).setTitle("Novo lembrete").setView(titleInput)
             .setNegativeButton("Cancelar", null)
             .setPositiveButton("Salvar") { _, _ ->
-                val title = titleInput.text.toString().trim().ifBlank { "Lembrete do GART" }
+                val title = titleInput.text.toString().trim().ifBlank { "Lembrete do Gart" }
                 val whenEvent = Calendar.getInstance().apply { set(year, month, day, hour, minute, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
                 if (whenEvent <= System.currentTimeMillis()) {
                     AlertDialog.Builder(this).setMessage("Escolha um horário futuro para o lembrete.").setPositiveButton("OK", null).show()
@@ -492,7 +493,7 @@ class MainActivity : Activity() {
         if (sorted.isEmpty()) {
             val empty = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(dp(20), dp(26), dp(20), dp(26)); background = rounded(panel, 18) }
             empty.addView(label("Sua agenda está vazia", 17f, Color.rgb(45, 52, 66), true).apply { gravity = Gravity.CENTER })
-            empty.addView(label("Crie um lembrete aqui ou peça ao GART pelo chat.", 13f, Color.rgb(115, 123, 137), false).apply { gravity = Gravity.CENTER; setPadding(0, dp(5), 0, 0) })
+            empty.addView(label("Crie um lembrete aqui ou peça ao Gart pelo chat.", 13f, Color.rgb(115, 123, 137), false).apply { gravity = Gravity.CENTER; setPadding(0, dp(5), 0, 0) })
             agendaRows.addView(empty)
             return
         }
