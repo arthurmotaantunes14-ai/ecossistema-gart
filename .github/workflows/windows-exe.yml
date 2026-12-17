@@ -15,8 +15,13 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
-      - name: Baixar o projeto
+      - name: Baixar os arquivos do GART para computador
         uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            desktop
+            .github
+          sparse-checkout-cone-mode: true
       - name: Preparar Python
         uses: actions/setup-python@v5
         with:
