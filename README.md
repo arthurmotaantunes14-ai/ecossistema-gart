@@ -18,6 +18,8 @@ O resultado é um APK debug para instalar e experimentar. Ele não precisa de Py
 - A agenda local só é incluída no pedido à Groq quando a pergunta fala de agenda, lembrete, compromisso ou eventos.
 - Interface móvel renovada com contraste maior e mensagens em balões.
 - Diagnóstico de autenticação da Groq acessível no topo do chat, com o teste da chave sempre visível.
+- O chat pode criar lembretes locais por pedido explícito, usando chamada de ferramenta do modelo; exige título, data futura e horário.
+- As chamadas para criar um lembrete usam o modelo GPT-OSS 20B com tool calling da Groq, e o evento fica salvo apenas no aparelho.
 - Chave Groq pedida dentro do app e guardada cifrada no armazenamento protegido do Android.
 - Histórico do chat guardado cifrado no aparelho, para continuar depois de fechar o app.
 - Agenda local de eventos, notificações, vibração e reagendamento após reiniciar o aparelho.
