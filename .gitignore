@@ -1,0 +1,13 @@
+.gradle/
+.idea/
+local.properties
+**/build/
+*.iml
+.DS_Store
+.env
+*.jks
+*.keystore
+__pycache__/
+*.py[cod]
+.gart_memoria.json
+.gart_agenda.json
