@@ -1,8 +1,12 @@
-# Arquitetura inicial
+# Arquitetura do Ecossistema GART
 
-- Android é um app Kotlin nativo; o APK inclui o runtime necessário e o usuário não instala Python.
-- Chat usa o endpoint HTTPS da Groq; a chave é digitada em uso, nunca salva no pacote.
-- Agenda usa armazenamento local, AlarmManager, notificações do Android e vibração.
-- Eventos são reagendados após reinício. Alarmes exatos dependem da permissão especial do Android; sem ela, o sistema pode atrasar alertas em economia de energia.
-- A versão desktop ganha uma agenda local simples que avisa enquanto o GART está aberto.
-- E-mail e sincronização computador-celular ficam para a próxima fase. GitHub Actions é compilação, não um servidor sempre ativo.
+- **Android (`app/`, Kotlin nativo):** APK compilado via GitHub Actions sem exigir Python no celular.
+  - Chat usa o endpoint HTTPS da Groq (`openai/gpt-oss-20b` para texto/tool calling e `qwen/qwen3.8-27b` para imagens); a chave é cifrada via Android Keystore (`SecureStore.kt`) e nunca embutida no APK.
+  - **Estúdio de Documentos (`DocumentGenerator.kt`):** gera arquivos reais no aparelho (PPTX widescreen 16:9, PDF A4, Word DOCX, planilha CSV UTF-8-BOM, slides HTML interativos, Markdown e TXT) via `FileProvider` e `MediaStore.Downloads` (`Downloads/GART`).
+  - **Conta Google OAuth + Firebase (`GoogleFirebaseAuth.kt`):** seletor de contas Google via Android Credential Manager (com fallback Firebase `OAuthProvider` + `prompt=select_account`), vinculação/desvinculação ao UID Firebase e sincronização opcional via Firestore (`gart-afa3e`).
+  - **Agenda:** armazenamento local, `AlarmManager`, notificações com vibração e reagendamento após reinício.
+- **Desktop (`desktop/`, Python + Tkinter):** empacotado para Windows em `Gart.exe` via PyInstaller no GitHub Actions.
+  - **Estúdio de Documentos (`gart_docs.py`):** gera PPTX moderno 16:9 (`python-pptx`), PDF (`reportlab`), Word DOCX (`python-docx`), Excel XLSX (`openpyxl`), CSV, slides HTML interativos, Markdown e TXT em `Downloads/GART`.
+  - **Conta Google OAuth + Firebase (`gart_google_auth.py`):** fluxo OAuth 2.0 loopback com PKCE e `prompt=select_account` vinculado diretamente ao Firebase Auth REST API (`signInWithIdp`).
+  - **Agenda:** janela local com lembretes enquanto o GART está aberto.
+- **Automação CI:** GitHub Actions compila o APK Android e o `Gart.exe` para Windows automaticamente; não é um servidor sempre ativo.

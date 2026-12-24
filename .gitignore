@@ -11,3 +11,5 @@ __pycache__/
 *.py[cod]
 .gart_memoria.json
 .gart_agenda.json
+.gart_auth_config.json
+.gart_firebase_session.json

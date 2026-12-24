@@ -1,5 +1,8 @@
 openai>=1.0,<3
 python-pptx==1.0.2
+reportlab>=4.2,<5
+python-docx>=1.1,<2
+openpyxl>=3.1,<4
 SpeechRecognition==3.18.0
 PyAudio==0.2.14
 edge-tts>=7.4,<8
