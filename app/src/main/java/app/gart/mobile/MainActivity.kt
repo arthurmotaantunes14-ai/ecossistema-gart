@@ -95,14 +95,18 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        UiTheme.apply(this)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
             window.statusBarColor = UiTheme.bg
             window.navigationBarColor = UiTheme.surface
         }
         @Suppress("DEPRECATION")
-        window.decorView.systemUiVisibility =
+        window.decorView.systemUiVisibility = if (UiTheme.isDark) {
+            0
+        } else {
             (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR else 0) or
                 (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR else 0)
+        }
 
         createNotificationChannel()
         ReminderScheduler.restore(this)
@@ -458,7 +462,7 @@ class MainActivity : Activity() {
 
     private fun generateStudioDocument(format: String, topic: String, details: String, length: String) {
         if (apiKey.isBlank()) {
-            AlertDialog.Builder(this)
+            UiTheme.dialogBuilder(this)
                 .setTitle("Chave Groq necessária")
                 .setMessage("Configure sua chave Groq na aba Chat antes de gerar arquivos com IA.")
                 .setPositiveButton("OK", null).show()
@@ -590,7 +594,7 @@ class MainActivity : Activity() {
     }
 
     private fun showGeneratedDocDialog(doc: GeneratedDoc) {
-        AlertDialog.Builder(this)
+        UiTheme.dialogBuilder(this)
             .setTitle("Arquivo criado!")
             .setMessage("${doc.fileName}\nTamanho: ${DocumentGenerator.formatSize(doc.sizeBytes)}\nLocal: ${doc.publicLocation}")
             .setPositiveButton("Abrir") { _, _ -> DocumentGenerator.openDoc(this, doc) }
@@ -688,7 +692,7 @@ class MainActivity : Activity() {
         mailBtns.addView(UiTheme.button(this, "Rascunhar com Gart", UiTheme.surfaceMuted, UiTheme.primary, 12, UiTheme.borderAccent) {
             val idea = request.text.toString().trim()
             if (idea.isBlank()) { request.error = "Descreva o que quer comunicar"; return@button }
-            val progress = AlertDialog.Builder(this).setMessage("Gart está escrevendo o rascunho…").setCancelable(false).create()
+            val progress = UiTheme.dialogBuilder(this).setMessage("Gart está escrevendo o rascunho…").setCancelable(false).create()
             progress.show()
             Thread {
                 val draft = try { generateEmailDraft(idea, subject.text.toString().trim()) }
@@ -696,7 +700,7 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     progress.dismiss()
                     if (draft.startsWith("ERRO: ")) {
-                        AlertDialog.Builder(this).setMessage(draft.removePrefix("ERRO: ")).setPositiveButton("OK", null).show()
+                        UiTheme.dialogBuilder(this).setMessage(draft.removePrefix("ERRO: ")).setPositiveButton("OK", null).show()
                     } else body.setText(draft)
                 }
             }.start()
@@ -709,7 +713,7 @@ class MainActivity : Activity() {
                 .putExtra(Intent.EXTRA_TEXT, body.text.toString())
             try { startActivity(Intent.createChooser(intent, "Escolha o app e a conta de e-mail")) }
             catch (_: Exception) {
-                AlertDialog.Builder(this).setMessage("Não encontrei um app de e-mail instalado.").setPositiveButton("OK", null).show()
+                UiTheme.dialogBuilder(this).setMessage("Não encontrei um app de e-mail instalado.").setPositiveButton("OK", null).show()
             }
         }, LinearLayout.LayoutParams(0, dp(42), 1f))
         mailCard.addView(mailBtns)
@@ -839,7 +843,7 @@ class MainActivity : Activity() {
                         refreshAccountUi()
                     },
                     onError = { msg ->
-                        AlertDialog.Builder(this).setMessage(msg).setPositiveButton("OK", null).show()
+                        UiTheme.dialogBuilder(this).setMessage(msg).setPositiveButton("OK", null).show()
                     }
                 )
             }, LinearLayout.LayoutParams(-2, dp(42)))
@@ -886,7 +890,7 @@ class MainActivity : Activity() {
             }
         }
         val onErr: (String) -> Unit = { message ->
-            AlertDialog.Builder(this).setTitle("Conta Google").setMessage(message).setPositiveButton("OK", null).show()
+            UiTheme.dialogBuilder(this).setTitle("Conta Google").setMessage(message).setPositiveButton("OK", null).show()
             refreshAccountUi()
         }
         if (switchAccount) GoogleFirebaseAuth.switchGoogleAccount(this, onOk, onErr)
@@ -903,7 +907,7 @@ class MainActivity : Activity() {
             setPadding(dp(20), dp(10), dp(20), 0)
             addView(field)
         }
-        AlertDialog.Builder(this)
+        UiTheme.dialogBuilder(this)
             .setTitle("Web Client ID (Google OAuth)")
             .setMessage("Opcional quando já está no google-services.json. Encontre em Firebase Console → Authentication → Sign-in method → Google → Configuração SDK da Web.")
             .setView(wrap)
@@ -929,7 +933,7 @@ class MainActivity : Activity() {
             addView(email, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
             addView(password)
         }
-        AlertDialog.Builder(this)
+        UiTheme.dialogBuilder(this)
             .setTitle("Entrar ou criar conta Gart")
             .setMessage("Depois de entrar, você pode vincular sua conta Google a este mesmo UID Firebase.")
             .setView(fields)
@@ -952,7 +956,7 @@ class MainActivity : Activity() {
     private fun authenticateCloud(auth: FirebaseAuth, email: String, password: String, create: Boolean, dialog: AlertDialog) {
         val address = email.trim()
         if (address.isBlank() || password.length < 6) {
-            AlertDialog.Builder(this).setMessage("Informe um e-mail válido e senha com pelo menos 6 caracteres.").setPositiveButton("OK", null).show()
+            UiTheme.dialogBuilder(this).setMessage("Informe um e-mail válido e senha com pelo menos 6 caracteres.").setPositiveButton("OK", null).show()
             return
         }
         val task = if (create) auth.createUserWithEmailAndPassword(address, password) else auth.signInWithEmailAndPassword(address, password)
@@ -962,13 +966,13 @@ class MainActivity : Activity() {
             val uid = result.user?.uid ?: return@addOnSuccessListener
             confirmCloudSync(uid)
         }.addOnFailureListener { error ->
-            AlertDialog.Builder(this).setMessage("Não consegui ${if (create) "criar a conta" else "entrar"}: ${error.localizedMessage ?: "verifique os dados."}")
+            UiTheme.dialogBuilder(this).setMessage("Não consegui ${if (create) "criar a conta" else "entrar"}: ${error.localizedMessage ?: "verifique os dados."}")
                 .setPositiveButton("OK", null).show()
         }
     }
 
     private fun confirmCloudSync(uid: String) {
-        AlertDialog.Builder(this)
+        UiTheme.dialogBuilder(this)
             .setTitle("Ativar sincronização?")
             .setMessage("O Gart vai enviar seu histórico de chat e eventos da agenda para o Firestore do projeto gart-afa3e. A chave Groq permanece somente local.")
             .setNegativeButton("Agora não", null)
@@ -1280,15 +1284,45 @@ class MainActivity : Activity() {
     }
 
     private fun showPreferencesDialog() {
+        val currentMode = UiTheme.savedMode(this)
         val field = UiTheme.inputField(this, "Como prefere ser chamado? (opcional)", true).apply {
             setText(SecureStore.read(this@MainActivity, "local_profile_name").orEmpty())
         }
+        val themeRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(10), 0, 0)
+        }
+        val modes = listOf("auto" to "Auto", "light" to "Claro", "dark" to "Escuro")
+        var chosenMode = currentMode
+        val modeBtns = LinkedHashMap<String, Button>()
+        fun styleModeButtons() {
+            modeBtns.forEach { (k, b) ->
+                val active = k == chosenMode
+                b.setTextColor(if (active) Color.WHITE else UiTheme.textPrimary)
+                b.background = UiTheme.rounded(this, if (active) UiTheme.primary else UiTheme.surfaceNeutral, 10, UiTheme.border, 1)
+            }
+        }
+        modes.forEach { (key, labelText) ->
+            val btn = UiTheme.button(this, labelText, UiTheme.surfaceNeutral, UiTheme.textPrimary, 10, UiTheme.border) {
+                chosenMode = key
+                styleModeButtons()
+            }
+            modeBtns[key] = btn
+            themeRow.addView(btn, LinearLayout.LayoutParams(0, dp(36), 1f).apply { rightMargin = if (key == "dark") 0 else dp(6) })
+        }
+        styleModeButtons()
+
+        val sysHint = if (UiTheme.isSystemDark(this)) "escuro" else "claro"
         val wrap = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(10), dp(20), 0)
             addView(field)
+            addView(UiTheme.label(this@MainActivity, "Aparência (sistema atual: $sysHint)", 12f, UiTheme.textMuted, true).apply {
+                setPadding(0, dp(12), 0, 0)
+            })
+            addView(themeRow)
         }
-        AlertDialog.Builder(this)
+        UiTheme.dialogBuilder(this)
             .setTitle("Preferências do Gart")
             .setMessage("Esse nome fica salvo somente neste aparelho para personalizar as respostas.")
             .setView(wrap)
@@ -1296,6 +1330,10 @@ class MainActivity : Activity() {
             .setNeutralButton("Conta Google") { _, _ -> showPage(accountPage); refreshAccountUi() }
             .setPositiveButton("Salvar") { _, _ ->
                 SecureStore.write(this, "local_profile_name", field.text.toString().trim().take(40))
+                if (chosenMode != currentMode) {
+                    UiTheme.setMode(this, chosenMode)
+                    recreate()
+                }
             }.show()
     }
 
@@ -1343,7 +1381,7 @@ class MainActivity : Activity() {
             setPadding(dp(20), dp(10), dp(20), 0)
             addView(field)
         }
-        AlertDialog.Builder(this)
+        UiTheme.dialogBuilder(this)
             .setTitle("Conexão com Groq")
             .setMessage(if (apiKey.isBlank()) "Sua chave fica cifrada com Android Keystore neste aparelho." else "A chave atual está cifrada neste aparelho. Cole outra só se quiser substituí-la.")
             .setView(wrap)
@@ -1360,7 +1398,7 @@ class MainActivity : Activity() {
             return
         }
         if (!candidate.startsWith("gsk_")) {
-            AlertDialog.Builder(this).setTitle("Confira a chave")
+            UiTheme.dialogBuilder(this).setTitle("Confira a chave")
                 .setMessage("Este app usa uma chave da Groq (começa com gsk_). Crie uma em console.groq.com e cole aqui.")
                 .setPositiveButton("Entendi", null).show()
             return
@@ -1549,7 +1587,7 @@ class MainActivity : Activity() {
 
     private fun testApiConnection() {
         if (apiKey.isBlank()) {
-            AlertDialog.Builder(this).setMessage("Salve sua chave Groq antes de testar.").setPositiveButton("OK", null).show()
+            UiTheme.dialogBuilder(this).setMessage("Salve sua chave Groq antes de testar.").setPositiveButton("OK", null).show()
             return
         }
         keyStatus.text = "Verificando chave da Groq…"
@@ -1574,7 +1612,7 @@ class MainActivity : Activity() {
             }
             runOnUiThread {
                 updateKeyStatus()
-                AlertDialog.Builder(this).setTitle("Teste da Groq").setMessage(message).setPositiveButton("OK", null).show()
+                UiTheme.dialogBuilder(this).setTitle("Teste da Groq").setMessage(message).setPositiveButton("OK", null).show()
             }
         }.start()
     }
@@ -1593,13 +1631,13 @@ class MainActivity : Activity() {
             setPadding(dp(20), dp(10), dp(20), 0)
             addView(titleInput)
         }
-        AlertDialog.Builder(this).setTitle("Novo lembrete").setView(wrap)
+        UiTheme.dialogBuilder(this).setTitle("Novo lembrete").setView(wrap)
             .setNegativeButton("Cancelar", null)
             .setPositiveButton("Salvar") { _, _ ->
                 val title = titleInput.text.toString().trim().ifBlank { "Lembrete do Gart" }
                 val whenEvent = Calendar.getInstance().apply { set(year, month, day, hour, minute, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
                 if (whenEvent <= System.currentTimeMillis()) {
-                    AlertDialog.Builder(this).setMessage("Escolha um horário futuro.").setPositiveButton("OK", null).show()
+                    UiTheme.dialogBuilder(this).setMessage("Escolha um horário futuro.").setPositiveButton("OK", null).show()
                     return@setPositiveButton
                 }
                 val item = JSONObject().put("id", UUID.randomUUID().toString()).put("title", title).put("time", whenEvent)
@@ -1664,10 +1702,10 @@ class MainActivity : Activity() {
     private fun explainExactAlarms() {
         val alarm = getSystemService(ALARM_SERVICE) as AlarmManager
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarm.canScheduleExactAlarms()) {
-            AlertDialog.Builder(this).setMessage("Os alarmes exatos já estão permitidos neste aparelho.").setPositiveButton("OK", null).show()
+            UiTheme.dialogBuilder(this).setMessage("Os alarmes exatos já estão permitidos neste aparelho.").setPositiveButton("OK", null).show()
             return
         }
-        AlertDialog.Builder(this)
+        UiTheme.dialogBuilder(this)
             .setTitle("Precisão dos lembretes")
             .setMessage("O Android pode atrasar lembretes para economizar bateria. Você pode permitir alarmes exatos nas configurações do sistema.")
             .setNegativeButton("Agora não", null)

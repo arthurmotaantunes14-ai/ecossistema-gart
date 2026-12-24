@@ -2,6 +2,7 @@ import os
 import json
 import shutil
 import time
+import uuid
 import asyncio
 import tempfile
 import threading
@@ -16,7 +17,9 @@ from gart_docs import (
     pasta_saida_padrao,
     prompt_estruturado_para_formato,
 )
+from gart_firebase_sync import GartFirestoreSync
 from gart_google_auth import GartGoogleFirebaseAuth
+from gart_theme import detect_system_dark, get_palette, logo_ico_path, logo_png_path
 
 # Tenta carregar a biblioteca da OpenAI (endpoint compatível Groq)
 try:
@@ -51,28 +54,37 @@ VOZ_SAIDA_DISPONIVEL = VOZ_NEURAL_DISPONIVEL or VOZ_OFFLINE_DISPONIVEL
 
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
 
-# Paleta moderna slate-indigo
-BG = "#0F172A"
-SIDEBAR = "#111827"
-CARD = "#1E293B"
-INPUT_BG = "#334155"
-PRIMARY = "#6366F1"
-PRIMARY_HOVER = "#4F46E5"
-SKY = "#38BDF8"
-SUCCESS = "#22C55E"
-WARNING = "#F59E0B"
-DANGER = "#EF4444"
-TEXT = "#F8FAFC"
-MUTED = "#94A3B8"
-
 
 class GartApp:
     def __init__(self, root):
         self.root = root
-        self.root.title("G.A.R.T. — Assistente, Estúdio de Documentos & Google/Firebase")
-        self.root.geometry("1080x740")
+        self.root.title("G.A.R.T. — Assistente, Estúdio de Documentos & Sync Firebase")
+        self.root.geometry("1100x750")
         self.root.minsize(920, 620)
-        self.root.configure(bg=BG)
+
+        # Pastas e persistência local
+        self.diretorio_app = (
+            os.path.dirname(os.path.abspath(sys.executable))
+            if getattr(sys, "frozen", False)
+            else os.path.dirname(os.path.abspath(__file__))
+        )
+        if os.name == "nt":
+            self.pasta_base = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "GART")
+        else:
+            self.pasta_base = os.path.join(os.path.expanduser("~"), ".gart")
+        os.makedirs(self.pasta_base, exist_ok=True)
+
+        # Autenticação Google/Firebase + preferência de tema
+        self.auth = GartGoogleFirebaseAuth(self.pasta_base)
+        self.theme_mode = self.auth.theme_mode()
+        self.palette = get_palette(self.theme_mode)
+        self._last_system_dark = detect_system_dark()
+        self.root.configure(bg=self.palette["bg"])
+
+        # Carrega a logo oficial do GART (idêntica à do app Android)
+        self.logo_icon_img = None
+        self.logo_header_img = None
+        self._carregar_logo()
 
         # Configurações da API Groq
         self.API_KEY = GROQ_API_KEY or simpledialog.askstring(
@@ -91,27 +103,31 @@ class GartApp:
             "e engenharia de software (Python, HTML, CSS e JavaScript). Responda em português de forma clara e direta."
         )
 
-        # Pastas e persistência local
-        self.diretorio_app = (
-            os.path.dirname(os.path.abspath(sys.executable))
-            if getattr(sys, "frozen", False)
-            else os.path.dirname(os.path.abspath(__file__))
+        # Sincronização em tempo real com Firebase (chat + agenda)
+        self.sync = GartFirestoreSync(
+            self.auth,
+            on_chat_updated=self._on_cloud_chat_updated,
+            on_agenda_updated=self._on_cloud_agenda_updated,
+            on_status=self._on_sync_status,
+            poll_interval=3.0,
         )
-        if os.name == "nt":
-            self.pasta_base = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "GART")
-        else:
-            self.pasta_base = os.path.join(os.path.expanduser("~"), ".gart")
-        os.makedirs(self.pasta_base, exist_ok=True)
 
-        self.agenda = GartCalendar(self.root, self.pasta_base)
-        self.auth = GartGoogleFirebaseAuth(self.pasta_base)
+        self.agenda = GartCalendar(
+            self.root,
+            self.pasta_base,
+            palette=self.palette,
+            on_change=lambda ev, deleted: self.sync.push_event(ev, deleted),
+        )
         self.arquivo_memoria_json = os.path.join(self.pasta_base, ".gart_memoria.json")
         self.historico = self.carregar_memoria_json()
+        self._garantir_metadados_chat()
 
         # Controle de voz
         self.voz_ativa = False
         self.ouvindo = False
         self.voz_neural_nome = "pt-BR-AntonioNeural"
+        self._sync_status_text = "○ Sync desligada"
+        self._sync_status_ok = False
 
         if VOZ_NEURAL_DISPONIVEL:
             try:
@@ -119,10 +135,33 @@ class GartApp:
             except Exception:
                 pass
 
+        self.main_shell = None
         self.montar_interface()
         self.atualizar_badge_conta()
         self.verificar_dependencias()
         self.restaurar_conversa_na_tela()
+        self._iniciar_sync_se_permitido()
+        self._monitorar_tema_sistema()
+
+    def _carregar_logo(self):
+        ico = logo_ico_path()
+        if ico and os.name == "nt":
+            try:
+                self.root.iconbitmap(ico)
+            except Exception:
+                pass
+
+        png = logo_png_path()
+        if png:
+            try:
+                full = tk.PhotoImage(file=png)
+                self.logo_icon_img = full
+                self.root.iconphoto(True, self.logo_icon_img)
+                # Reduz de 256px para ~42px (subsample 6 = 42x42 nítido)
+                self.logo_header_img = full.subsample(6, 6)
+            except Exception:
+                self.logo_icon_img = None
+                self.logo_header_img = None
 
     def _init_client(self):
         if OPENAI_DISPONIVEL and self.API_KEY and self.API_KEY != "SUA_CHAVE_GROQ_AQUI":
@@ -130,6 +169,43 @@ class GartApp:
         else:
             self.client = None
 
+    def _monitorar_tema_sistema(self):
+        if self.theme_mode == "auto":
+            atual = detect_system_dark()
+            if atual != self._last_system_dark:
+                self._last_system_dark = atual
+                self.aplicar_tema("auto", salvar=False)
+        self.root.after(4000, self._monitorar_tema_sistema)
+
+    def alternar_tema(self):
+        ciclo = {"auto": "light", "light": "dark", "dark": "auto"}
+        proximo = ciclo.get(self.theme_mode, "auto")
+        self.aplicar_tema(proximo, salvar=True)
+
+    def _texto_botao_tema(self):
+        if self.theme_mode == "auto":
+            sis = "Escuro" if detect_system_dark() else "Claro"
+            return f"◐ Auto ({sis})"
+        return "☀ Claro" if self.theme_mode == "light" else "☾ Escuro"
+
+    def aplicar_tema(self, modo, salvar=True):
+        self.theme_mode = modo
+        if salvar:
+            self.auth.set_theme_mode(modo)
+        self.palette = get_palette(modo)
+        self._last_system_dark = detect_system_dark()
+        self.agenda.set_palette(self.palette)
+        self.root.configure(bg=self.palette["bg"])
+        if self.main_shell and self.main_shell.winfo_exists():
+            self.main_shell.destroy()
+        self.montar_interface()
+        self.atualizar_badge_conta()
+        self.restaurar_conversa_na_tela()
+        self._atualizar_label_sync()
+
+    # =========================================================================
+    # Memória local + sincronização em tempo real com Firebase (Firestore)
+    # =========================================================================
     def carregar_memoria_json(self):
         padrao = [{"role": "system", "content": self.prompt_sistema}]
         if not os.path.exists(self.arquivo_memoria_json):
@@ -147,6 +223,34 @@ class GartApp:
             pass
         return padrao
 
+    def _garantir_metadados_chat(self):
+        alterado = False
+        agora = int(time.time() * 1000)
+        for i in range(1, len(self.historico)):
+            msg = self.historico[i]
+            if not isinstance(msg, dict):
+                continue
+            if not msg.get("id"):
+                msg["id"] = str(uuid.uuid4())
+                alterado = True
+            if not msg.get("createdAt"):
+                msg["createdAt"] = agora + i
+                alterado = True
+        if alterado:
+            self.salvar_memoria_json()
+
+    def _adicionar_mensagem_historico(self, role, content):
+        item = {
+            "id": str(uuid.uuid4()),
+            "role": role,
+            "content": content,
+            "createdAt": int(time.time() * 1000),
+        }
+        self.historico.append(item)
+        self.salvar_memoria_json()
+        self.sync.push_message(item)
+        return item
+
     def salvar_memoria_json(self):
         try:
             with open(self.arquivo_memoria_json, "w", encoding="utf-8") as f:
@@ -161,12 +265,50 @@ class GartApp:
         except Exception:
             pass
 
+    def _iniciar_sync_se_permitido(self):
+        user = self.auth.current_user()
+        if user and self.auth.sync_enabled():
+            self.sync.start(
+                get_local_chat=lambda: list(self.historico[1:]),
+                get_local_agenda=lambda: self.agenda.all_events(),
+            )
+        else:
+            self.sync.stop()
+            self._sync_status_text = "○ Sync pausada" if user else "○ Sem sync"
+            self._sync_status_ok = False
+            self._atualizar_label_sync()
+
+    def _on_cloud_chat_updated(self, ordered_messages):
+        self.historico = [{"role": "system", "content": self.prompt_sistema}] + list(ordered_messages)
+        self.salvar_memoria_json()
+
+        def _render():
+            self.chat_box.config(state=tk.NORMAL)
+            self.chat_box.delete(1.0, tk.END)
+            self.chat_box.config(state=tk.DISABLED)
+            self.restaurar_conversa_na_tela()
+
+        self.root.after(0, _render)
+
+    def _on_cloud_agenda_updated(self, ordered_events):
+        self.agenda.replace_from_cloud(ordered_events)
+
+    def _on_sync_status(self, text, ok):
+        self._sync_status_text = f"● {text}" if ok else f"▲ {text}"
+        self._sync_status_ok = ok
+        self.root.after(0, self._atualizar_label_sync)
+
+    def _atualizar_label_sync(self):
+        if hasattr(self, "lbl_sync") and self.lbl_sync.winfo_exists():
+            p = self.palette
+            cor = p["success"] if self._sync_status_ok else p["muted"]
+            self.lbl_sync.config(text=self._sync_status_text, fg=cor)
+
     def restaurar_conversa_na_tela(self):
         mensagens_anteriores = self.historico[1:]
         if not mensagens_anteriores:
             return
-        self.escrever_chat("💾 Memória carregada — retomando conversa anterior:\n\n", "aviso")
-        for msg in mensagens_anteriores[-12:]:
+        for msg in mensagens_anteriores[-40:]:
             role = msg.get("role", "")
             conteudo = msg.get("content", "")
             if role == "user":
@@ -202,33 +344,48 @@ class GartApp:
             return f"@computador {limpo}"
         return limpo
 
+    # =========================================================================
+    # Construção da Interface (adaptativa Claro / Escuro + Logo GART)
+    # =========================================================================
     def _sidebar_section(self, parent, title):
+        p = self.palette
         tk.Label(
             parent, text=title, font=("Segoe UI", 8, "bold"),
-            bg=SIDEBAR, fg=MUTED, anchor="w", padx=16
+            bg=p["sidebar"], fg=p["muted"], anchor="w", padx=16
         ).pack(fill=tk.X, pady=(12, 4))
 
     def _sidebar_btn(self, parent, text, cmd, accent=False):
-        bg_col = PRIMARY if accent else CARD
-        hover_col = PRIMARY_HOVER if accent else INPUT_BG
+        p = self.palette
+        bg_col = p["primary"] if accent else p["input_bg"]
+        fg_col = "#FFFFFF" if accent else p["text"]
+        hover_col = p["primary_hover"] if accent else p["border"]
         btn = tk.Button(
             parent, text=text, font=("Segoe UI", 9, "bold" if accent else "normal"),
-            bg=bg_col, fg=TEXT, activebackground=hover_col, activeforeground=TEXT,
+            bg=bg_col, fg=fg_col, activebackground=hover_col, activeforeground=fg_col,
             relief=tk.FLAT, anchor="w", padx=14, pady=6, cursor="hand2", command=cmd
         )
         btn.pack(fill=tk.X, padx=12, pady=2)
         return btn
 
     def montar_interface(self):
+        p = self.palette
+        self.main_shell = tk.Frame(self.root, bg=p["bg"])
+        self.main_shell.pack(fill=tk.BOTH, expand=True)
+
         # --- BARRA LATERAL ---
-        sidebar = tk.Frame(self.root, bg=SIDEBAR, width=250)
+        sidebar = tk.Frame(self.main_shell, bg=p["sidebar"], width=258)
         sidebar.pack(side=tk.LEFT, fill=tk.Y)
         sidebar.pack_propagate(False)
 
-        brand = tk.Frame(sidebar, bg=SIDEBAR, pady=16, padx=16)
+        # Cabeçalho da marca com a logo idêntica ao Android
+        brand = tk.Frame(sidebar, bg=p["sidebar"], pady=14, padx=14)
         brand.pack(fill=tk.X)
-        tk.Label(brand, text="◆ G.A.R.T.", font=("Segoe UI", 18, "bold"), bg=SIDEBAR, fg=TEXT).pack(anchor="w")
-        tk.Label(brand, text="IA · Slides · PDF · Google", font=("Segoe UI", 9), bg=SIDEBAR, fg=SKY).pack(anchor="w")
+        if self.logo_header_img is not None:
+            tk.Label(brand, image=self.logo_header_img, bg=p["sidebar"]).pack(side=tk.LEFT, padx=(0, 10))
+        brand_text = tk.Frame(brand, bg=p["sidebar"])
+        brand_text.pack(side=tk.LEFT, fill=tk.X)
+        tk.Label(brand_text, text="G.A.R.T.", font=("Segoe UI", 17, "bold"), bg=p["sidebar"], fg=p["text"]).pack(anchor="w")
+        tk.Label(brand_text, text="IA · Docs · Sync Firebase", font=("Segoe UI", 8), bg=p["sidebar"], fg=p["sky"]).pack(anchor="w")
 
         self._sidebar_section(sidebar, "ESTÚDIO DE DOCUMENTOS")
         self._sidebar_btn(sidebar, "✨ Abrir Estúdio Completo", lambda: self.abrir_estudio_docs("pptx"), accent=True)
@@ -239,7 +396,7 @@ class GartApp:
         self._sidebar_btn(sidebar, "🌐 Slides Web (.html)", lambda: self.abrir_estudio_docs("html"))
         self._sidebar_btn(sidebar, "📝 Notas Markdown (.md)", lambda: self.abrir_estudio_docs("md"))
 
-        self._sidebar_section(sidebar, "CONTA & ORGANIZAÇÃO")
+        self._sidebar_section(sidebar, "CONTA & SINCRONIZAÇÃO")
         self._sidebar_btn(sidebar, "🔐 Conta Google / Firebase", self.abrir_dialog_conta)
         self._sidebar_btn(sidebar, "📅 Agenda", lambda: self.usar_atalho("CALENDARIO"))
         self._sidebar_btn(sidebar, "📂 Abrir Downloads/GART", self.abrir_pasta_saida)
@@ -250,111 +407,133 @@ class GartApp:
         self._sidebar_btn(sidebar, "📖 Ler Arquivo", lambda: self.usar_atalho("@computador leia "))
         self._sidebar_btn(sidebar, "🛠️ Alterar Código", lambda: self.usar_atalho("@computador altere o arquivo "))
         self._sidebar_btn(sidebar, "📜 Histórico", lambda: self.usar_atalho("historico"))
-        self._sidebar_btn(sidebar, "🧹 Limpar Chat", lambda: self.usar_atalho("LIMPAR_TELA"))
+        self._sidebar_btn(sidebar, "🧹 Limpar Tela", lambda: self.usar_atalho("LIMPAR_TELA"))
+
+        # Divisor sutil entre barra lateral e conteúdo
+        tk.Frame(self.main_shell, bg=p["border"], width=1).pack(side=tk.LEFT, fill=tk.Y)
 
         # --- ÁREA PRINCIPAL ---
-        main_area = tk.Frame(self.root, bg=BG)
+        main_area = tk.Frame(self.main_shell, bg=p["bg"])
         main_area.pack(side=tk.RIGHT, fill=tk.BOTH, expand=True)
 
         # Barra superior
-        top_bar = tk.Frame(main_area, bg=CARD, height=52, padx=14)
+        top_bar = tk.Frame(main_area, bg=p["card"], height=54, padx=14)
         top_bar.pack(fill=tk.X)
 
         self.lbl_status = tk.Label(
-            top_bar, text="● Online e pronto", font=("Segoe UI", 10, "bold"),
-            bg=CARD, fg=SUCCESS
+            top_bar, text="● Online e pronto", font=("Segoe UI", 9, "bold"),
+            bg=p["card"], fg=p["success"]
         )
         self.lbl_status.pack(side=tk.LEFT, pady=12)
 
-        self.btn_voz = tk.Button(
-            top_bar, text="🔇 Voz: OFF", font=("Segoe UI", 9, "bold"),
-            bg=INPUT_BG, fg=MUTED, activebackground=PRIMARY, activeforeground=TEXT,
-            relief=tk.FLAT, padx=10, pady=5, cursor="hand2", command=self.alternar_voz
+        self.lbl_sync = tk.Label(
+            top_bar, text=self._sync_status_text, font=("Segoe UI", 8, "bold"),
+            bg=p["card"], fg=p["muted"], cursor="hand2"
         )
-        self.btn_voz.pack(side=tk.RIGHT, padx=(6, 0), pady=9)
+        self.lbl_sync.pack(side=tk.LEFT, padx=(14, 0), pady=12)
+        self.lbl_sync.bind("<Button-1>", lambda e: self.abrir_dialog_conta())
+
+        self.btn_voz = tk.Button(
+            top_bar, text="🔊 Voz: ON" if self.voz_ativa else "🔇 Voz: OFF",
+            font=("Segoe UI", 8, "bold"), bg=p["input_bg"],
+            fg=p["success"] if self.voz_ativa else p["muted"],
+            activebackground=p["primary"], activeforeground="#FFFFFF",
+            relief=tk.FLAT, padx=9, pady=5, cursor="hand2", command=self.alternar_voz
+        )
+        self.btn_voz.pack(side=tk.RIGHT, padx=(5, 0), pady=10)
+
+        self.btn_tema = tk.Button(
+            top_bar, text=self._texto_botao_tema(), font=("Segoe UI", 8, "bold"),
+            bg=p["input_bg"], fg=p["text"], activebackground=p["primary"], activeforeground="#FFFFFF",
+            relief=tk.FLAT, padx=9, pady=5, cursor="hand2", command=self.alternar_tema
+        )
+        self.btn_tema.pack(side=tk.RIGHT, padx=(5, 0), pady=10)
 
         self.btn_chave = tk.Button(
-            top_bar, text="🔑 Chave Groq", font=("Segoe UI", 9, "bold"),
-            bg=INPUT_BG, fg=TEXT, activebackground=PRIMARY, activeforeground=TEXT,
-            relief=tk.FLAT, padx=10, pady=5, cursor="hand2", command=self.configurar_chave_groq
+            top_bar, text="🔑 Groq", font=("Segoe UI", 8, "bold"),
+            bg=p["input_bg"], fg=p["text"], activebackground=p["primary"], activeforeground="#FFFFFF",
+            relief=tk.FLAT, padx=9, pady=5, cursor="hand2", command=self.configurar_chave_groq
         )
-        self.btn_chave.pack(side=tk.RIGHT, padx=(6, 0), pady=9)
+        self.btn_chave.pack(side=tk.RIGHT, padx=(5, 0), pady=10)
 
         self.btn_conta = tk.Button(
-            top_bar, text="G  Entrar com Google", font=("Segoe UI", 9, "bold"),
-            bg=PRIMARY, fg=TEXT, activebackground=PRIMARY_HOVER, activeforeground=TEXT,
-            relief=tk.FLAT, padx=12, pady=5, cursor="hand2", command=self.abrir_dialog_conta
+            top_bar, text="G  Entrar com Google", font=("Segoe UI", 8, "bold"),
+            bg=p["primary"], fg="#FFFFFF", activebackground=p["primary_hover"], activeforeground="#FFFFFF",
+            relief=tk.FLAT, padx=11, pady=5, cursor="hand2", command=self.abrir_dialog_conta
         )
-        self.btn_conta.pack(side=tk.RIGHT, padx=(6, 0), pady=9)
+        self.btn_conta.pack(side=tk.RIGHT, padx=(5, 0), pady=10)
+
+        tk.Frame(main_area, bg=p["border"], height=1).pack(fill=tk.X)
 
         # Chat
         self.chat_box = scrolledtext.ScrolledText(
             main_area, wrap=tk.WORD, font=("Segoe UI", 10),
-            bg=BG, fg=TEXT, insertbackground=TEXT,
+            bg=p["bg"], fg=p["text"], insertbackground=p["text"],
             relief=tk.FLAT, padx=18, pady=14, state=tk.DISABLED
         )
         self.chat_box.pack(fill=tk.BOTH, expand=True, padx=10, pady=(10, 6))
 
-        self.chat_box.tag_config("user", foreground=SKY, font=("Segoe UI", 10, "bold"))
-        self.chat_box.tag_config("gart", foreground="#A78BFA", font=("Segoe UI", 10, "bold"))
-        self.chat_box.tag_config("sucesso", foreground=SUCCESS, font=("Segoe UI", 10, "bold"))
-        self.chat_box.tag_config("erro", foreground=DANGER, font=("Segoe UI", 10, "bold"))
-        self.chat_box.tag_config("aviso", foreground=WARNING)
-        self.chat_box.tag_config("normal", foreground=TEXT)
+        self.chat_box.tag_config("user", foreground=p["user_tag"], font=("Segoe UI", 10, "bold"))
+        self.chat_box.tag_config("gart", foreground=p["gart_tag"], font=("Segoe UI", 10, "bold"))
+        self.chat_box.tag_config("sucesso", foreground=p["success"], font=("Segoe UI", 10, "bold"))
+        self.chat_box.tag_config("erro", foreground=p["danger"], font=("Segoe UI", 10, "bold"))
+        self.chat_box.tag_config("aviso", foreground=p["warning"])
+        self.chat_box.tag_config("normal", foreground=p["text"])
 
-        # Caixa dedicada de feedback/falha
+        # Caixa dedicada de feedback
         falha_frame = tk.Frame(
-            main_area, bg="#1E1B18", pady=6, padx=10,
-            highlightbackground="#78350F", highlightthickness=1
+            main_area, bg=p["warning_bg"], pady=6, padx=10,
+            highlightbackground=p["warning_border"], highlightthickness=1
         )
         falha_frame.pack(fill=tk.X, padx=12, pady=(0, 6))
 
         tk.Label(
             falha_frame, text="⚠️ Não funcionou:", font=("Segoe UI", 9, "bold"),
-            bg="#1E1B18", fg="#FBBF24"
+            bg=p["warning_bg"], fg=p["warning"]
         ).pack(side=tk.LEFT, padx=(4, 8))
 
         self.entry_falha = tk.Entry(
-            falha_frame, font=("Segoe UI", 9), bg="#292524", fg="#FDE68A",
-            insertbackground="#FBBF24", relief=tk.FLAT
+            falha_frame, font=("Segoe UI", 9), bg=p["input_bg"], fg=p["text"],
+            insertbackground=p["text"], relief=tk.FLAT
         )
         self.entry_falha.pack(side=tk.LEFT, fill=tk.X, expand=True, ipady=5, padx=(0, 8))
         self.entry_falha.bind("<Return>", lambda event: self.registrar_falha())
 
         tk.Button(
             falha_frame, text="Registrar", font=("Segoe UI", 9, "bold"),
-            bg="#D97706", fg="#09090B", activebackground="#B45309",
+            bg="#D97706", fg="#FFFFFF", activebackground="#B45309",
             relief=tk.FLAT, padx=12, pady=4, cursor="hand2", command=self.registrar_falha
         ).pack(side=tk.RIGHT)
 
         # Barra de entrada inferior
-        input_frame = tk.Frame(main_area, bg=CARD, pady=10, padx=12)
+        input_frame = tk.Frame(main_area, bg=p["card"], pady=10, padx=12)
         input_frame.pack(fill=tk.X)
 
         self.btn_mic = tk.Button(
             input_frame, text="🎙️ Falar", font=("Segoe UI", 10, "bold"),
-            bg="#7C3AED", fg=TEXT, activebackground="#6D28D9", activeforeground=TEXT,
+            bg="#7C3AED", fg="#FFFFFF", activebackground="#6D28D9", activeforeground="#FFFFFF",
             relief=tk.FLAT, padx=14, pady=8, cursor="hand2", command=self.iniciar_escuta_voz
         )
         self.btn_mic.pack(side=tk.LEFT, padx=(0, 8))
 
         self.entry_comando = tk.Entry(
-            input_frame, font=("Segoe UI", 11), bg=INPUT_BG, fg=TEXT,
-            insertbackground=TEXT, relief=tk.FLAT
+            input_frame, font=("Segoe UI", 11), bg=p["input_bg"], fg=p["text"],
+            insertbackground=p["text"], relief=tk.FLAT
         )
         self.entry_comando.pack(side=tk.LEFT, fill=tk.X, expand=True, ipady=8, padx=(0, 10))
         self.entry_comando.bind("<Return>", lambda event: self.enviar_comando())
 
         tk.Button(
             input_frame, text="Enviar ➤", font=("Segoe UI", 10, "bold"),
-            bg=PRIMARY, fg=TEXT, activebackground=PRIMARY_HOVER, activeforeground=TEXT,
+            bg=p["primary"], fg="#FFFFFF", activebackground=p["primary_hover"], activeforeground="#FFFFFF",
             relief=tk.FLAT, padx=20, pady=8, cursor="hand2", command=self.enviar_comando
         ).pack(side=tk.RIGHT)
 
     def configurar_chave_groq(self):
         nova = simpledialog.askstring(
             "Chave da Groq",
-            "Cole sua chave pessoal gsk_ da Groq (salva somente na memória desta sessão):",
+            "Use a mesma chave gsk_ do celular (salva apenas na memória desta sessão).\n"
+            "Obs.: a sincronização das conversas usa a sua conta Google/Firebase, não a chave Groq.",
             show="*",
             parent=self.root,
         )
@@ -365,12 +544,13 @@ class GartApp:
         self.verificar_dependencias()
 
     def atualizar_badge_conta(self):
+        p = self.palette
         user = self.auth.current_user()
         if user:
             nome = (user.get("displayName") or user.get("email") or "Conta").split()[0][:14]
-            self.btn_conta.config(text=f"● {nome}", bg="#065F46", fg=TEXT)
+            self.btn_conta.config(text=f"● {nome}", bg=p["success_bg"], fg=p["success_fg"])
         else:
-            self.btn_conta.config(text="G  Entrar com Google", bg=PRIMARY, fg=TEXT)
+            self.btn_conta.config(text="G  Entrar com Google", bg=p["primary"], fg="#FFFFFF")
 
     def abrir_pasta_saida(self):
         pasta = pasta_saida_padrao()
@@ -383,49 +563,50 @@ class GartApp:
     # ESTÚDIO DE DOCUMENTOS (UI Modal)
     # =========================================================================
     def abrir_estudio_docs(self, formato_inicial="pptx"):
+        p = self.palette
         win = Toplevel(self.root)
         win.title("Estúdio de Documentos — GART")
-        win.geometry("560x470")
-        win.configure(bg=BG)
+        win.geometry("560x480")
+        win.configure(bg=p["bg"])
         win.transient(self.root)
 
-        tk.Label(win, text="✨ Estúdio de Documentos", font=("Segoe UI", 16, "bold"), bg=BG, fg=TEXT).pack(anchor="w", padx=20, pady=(16, 2))
+        tk.Label(win, text="✨ Estúdio de Documentos", font=("Segoe UI", 16, "bold"), bg=p["bg"], fg=p["text"]).pack(anchor="w", padx=20, pady=(16, 2))
         tk.Label(
             win, text="Gere apresentações, PDFs, Word, Excel, CSV, HTML e Markdown com IA.",
-            font=("Segoe UI", 9), bg=BG, fg=MUTED
+            font=("Segoe UI", 9), bg=p["bg"], fg=p["muted"]
         ).pack(anchor="w", padx=20, pady=(0, 12))
 
-        form = tk.Frame(win, bg=CARD, padx=18, pady=16)
+        form = tk.Frame(win, bg=p["card"], padx=18, pady=16)
         form.pack(fill=tk.BOTH, expand=True, padx=20, pady=(0, 14))
 
-        tk.Label(form, text="Formato", font=("Segoe UI", 9, "bold"), bg=CARD, fg=TEXT).pack(anchor="w")
+        tk.Label(form, text="Formato", font=("Segoe UI", 9, "bold"), bg=p["card"], fg=p["text"]).pack(anchor="w")
         fmt_map = {label: key for key, label in FORMATOS_SUPORTADOS}
         fmt_labels = [label for _, label in FORMATOS_SUPORTADOS]
         inicial_label = next((l for k, l in FORMATOS_SUPORTADOS if k == formato_inicial), fmt_labels[0])
         fmt_var = tk.StringVar(value=inicial_label)
-        combo_fmt = ttk.Combobox(form, textvariable=fmt_var, values=fmt_labels, state="readonly")
-        combo_fmt.pack(fill=tk.X, pady=(4, 10))
+        ttk.Combobox(form, textvariable=fmt_var, values=fmt_labels, state="readonly").pack(fill=tk.X, pady=(4, 10))
 
-        tk.Label(form, text="Tema ou título", font=("Segoe UI", 9, "bold"), bg=CARD, fg=TEXT).pack(anchor="w")
-        entry_tema = tk.Entry(form, font=("Segoe UI", 10), bg=INPUT_BG, fg=TEXT, insertbackground=TEXT, relief=tk.FLAT)
+        tk.Label(form, text="Tema ou título", font=("Segoe UI", 9, "bold"), bg=p["card"], fg=p["text"]).pack(anchor="w")
+        entry_tema = tk.Entry(form, font=("Segoe UI", 10), bg=p["input_bg"], fg=p["text"], insertbackground=p["text"], relief=tk.FLAT)
         entry_tema.pack(fill=tk.X, ipady=6, pady=(4, 10))
         entry_tema.focus()
 
-        tk.Label(form, text="Instruções extras (opcional)", font=("Segoe UI", 9, "bold"), bg=CARD, fg=TEXT).pack(anchor="w")
-        txt_detalhes = tk.Text(form, height=4, font=("Segoe UI", 10), bg=INPUT_BG, fg=TEXT, insertbackground=TEXT, relief=tk.FLAT)
+        tk.Label(form, text="Instruções extras (opcional)", font=("Segoe UI", 9, "bold"), bg=p["card"], fg=p["text"]).pack(anchor="w")
+        txt_detalhes = tk.Text(form, height=4, font=("Segoe UI", 10), bg=p["input_bg"], fg=p["text"], insertbackground=p["text"], relief=tk.FLAT)
         txt_detalhes.pack(fill=tk.X, pady=(4, 10))
 
-        tk.Label(form, text="Extensão", font=("Segoe UI", 9, "bold"), bg=CARD, fg=TEXT).pack(anchor="w")
+        tk.Label(form, text="Extensão", font=("Segoe UI", 9, "bold"), bg=p["card"], fg=p["text"]).pack(anchor="w")
         ext_var = tk.StringVar(value="Padrão")
-        ext_row = tk.Frame(form, bg=CARD)
+        ext_row = tk.Frame(form, bg=p["card"])
         ext_row.pack(fill=tk.X, pady=(4, 10))
         for opt in ("Curto", "Padrão", "Completo"):
             tk.Radiobutton(
                 ext_row, text=opt, variable=ext_var, value=opt,
-                bg=CARD, fg=TEXT, selectcolor=PRIMARY, activebackground=CARD, activeforeground=TEXT
+                bg=p["card"], fg=p["text"], selectcolor=p["primary"],
+                activebackground=p["card"], activeforeground=p["text"]
             ).pack(side=tk.LEFT, padx=(0, 14))
 
-        lbl_prog = tk.Label(form, text="", font=("Segoe UI", 9, "bold"), bg=CARD, fg=SKY)
+        lbl_prog = tk.Label(form, text="", font=("Segoe UI", 9, "bold"), bg=p["card"], fg=p["sky"])
         lbl_prog.pack(anchor="w", pady=(2, 8))
 
         def _gerar():
@@ -440,7 +621,7 @@ class GartApp:
             detalhes = txt_detalhes.get("1.0", tk.END).strip()
             extensao = ext_var.get()
             btn_gerar.config(state=tk.DISABLED)
-            lbl_prog.config(text=f"Gerando {fmt_key.upper()} com IA…", fg=SKY)
+            lbl_prog.config(text=f"Gerando {fmt_key.upper()} com IA…", fg=p["sky"])
 
             def _worker():
                 try:
@@ -452,7 +633,7 @@ class GartApp:
                     self.falar_texto(f"Arquivo {os.path.basename(caminho)} criado com sucesso.")
 
                     def _done():
-                        lbl_prog.config(text=f"Pronto! {os.path.basename(caminho)}", fg=SUCCESS)
+                        lbl_prog.config(text=f"Pronto! {os.path.basename(caminho)}", fg=p["success"])
                         btn_gerar.config(state=tk.NORMAL)
                         if messagebox.askyesno("Arquivo criado!", f"Salvo em:\n{caminho}\n\nDeseja abrir agora?", parent=win):
                             if os.name == "nt":
@@ -460,7 +641,7 @@ class GartApp:
                     self.root.after(0, _done)
                 except Exception as e:
                     def _err():
-                        lbl_prog.config(text=f"Erro: {e}", fg=DANGER)
+                        lbl_prog.config(text=f"Erro: {e}", fg=p["danger"])
                         btn_gerar.config(state=tk.NORMAL)
                     self.root.after(0, _err)
 
@@ -468,29 +649,39 @@ class GartApp:
 
         btn_gerar = tk.Button(
             form, text="✨ Gerar arquivo agora", font=("Segoe UI", 10, "bold"),
-            bg=PRIMARY, fg=TEXT, activebackground=PRIMARY_HOVER, activeforeground=TEXT,
+            bg=p["primary"], fg="#FFFFFF", activebackground=p["primary_hover"], activeforeground="#FFFFFF",
             relief=tk.FLAT, pady=8, cursor="hand2", command=_gerar
         )
         btn_gerar.pack(fill=tk.X, pady=(4, 0))
 
     # =========================================================================
-    # CONTA GOOGLE (OAuth PKCE + Seletor de conta) & FIREBASE
+    # CONTA GOOGLE (OAuth PKCE) + FIREBASE REAL-TIME SYNC (CELULAR <-> PC)
     # =========================================================================
     def abrir_dialog_conta(self):
+        p = self.palette
         win = Toplevel(self.root)
-        win.title("Conta Google & Firebase — GART")
-        win.geometry("540x580")
-        win.configure(bg=BG)
+        win.title("Conta Google & Sync Firebase — GART")
+        win.geometry("560x650")
+        win.configure(bg=p["bg"])
         win.transient(self.root)
 
-        tk.Label(win, text="🔐 Conta Google & Firebase", font=("Segoe UI", 16, "bold"), bg=BG, fg=TEXT).pack(anchor="w", padx=20, pady=(16, 2))
+        hdr = tk.Frame(win, bg=p["bg"], padx=20, pady=12)
+        hdr.pack(fill=tk.X)
+        if self.logo_header_img is not None:
+            tk.Label(hdr, image=self.logo_header_img, bg=p["bg"]).pack(side=tk.LEFT, padx=(0, 10))
+        ht = tk.Frame(hdr, bg=p["bg"])
+        ht.pack(side=tk.LEFT, fill=tk.X)
+        tk.Label(ht, text="Conta Google & Sync Firebase", font=("Segoe UI", 15, "bold"), bg=p["bg"], fg=p["text"]).pack(anchor="w")
         tk.Label(
-            win, text="Escolha qualquer conta Google no navegador (OAuth) e vincule ao Firebase (gart-afa3e).",
-            font=("Segoe UI", 9), bg=BG, fg=MUTED
-        ).pack(anchor="w", padx=20, pady=(0, 10))
+            ht, text="Entre com a mesma conta Google do celular para sincronizar conversas em tempo real.",
+            font=("Segoe UI", 8), bg=p["bg"], fg=p["muted"]
+        ).pack(anchor="w")
 
-        body = tk.Frame(win, bg=CARD, padx=16, pady=14)
+        body = tk.Frame(win, bg=p["card"], padx=16, pady=14)
         body.pack(fill=tk.BOTH, expand=True, padx=20, pady=(0, 14))
+
+        status_frame = tk.Frame(body, bg=p["card"])
+        status_frame.pack(fill=tk.X, pady=(0, 10))
 
         def _render_status():
             for w in status_frame.winfo_children():
@@ -498,93 +689,141 @@ class GartApp:
             user = self.auth.current_user()
             if user:
                 provs = ", ".join(user.get("providers", [])) or "firebase"
-                tk.Label(status_frame, text=f"● Conectado: {user.get('displayName') or user.get('email')}", font=("Segoe UI", 10, "bold"), bg="#064E3B", fg="#A7F3D0", anchor="w", padx=10, pady=4).pack(fill=tk.X)
-                tk.Label(status_frame, text=f"E-mail: {user.get('email')}  |  UID: {user.get('localId', '')[:12]}…  |  Provedores: {provs}", font=("Segoe UI", 8), bg="#064E3B", fg="#D1FAE5", anchor="w", padx=10, pady=3).pack(fill=tk.X)
+                tk.Label(
+                    status_frame, text=f"● Conectado: {user.get('displayName') or user.get('email')}",
+                    font=("Segoe UI", 10, "bold"), bg=p["success_bg"], fg=p["success_fg"], anchor="w", padx=10, pady=4
+                ).pack(fill=tk.X)
+                tk.Label(
+                    status_frame,
+                    text=f"E-mail: {user.get('email')}  |  UID: {user.get('localId', '')[:12]}…  |  {provs}",
+                    font=("Segoe UI", 8), bg=p["success_bg"], fg=p["success_fg"], anchor="w", padx=10, pady=3
+                ).pack(fill=tk.X)
             else:
-                tk.Label(status_frame, text="○ Nenhuma conta conectada", font=("Segoe UI", 9, "bold"), bg=INPUT_BG, fg=MUTED, anchor="w", padx=10, pady=6).pack(fill=tk.X)
+                tk.Label(
+                    status_frame, text="○ Nenhuma conta conectada",
+                    font=("Segoe UI", 9, "bold"), bg=p["input_bg"], fg=p["muted"], anchor="w", padx=10, pady=6
+                ).pack(fill=tk.X)
             self.atualizar_badge_conta()
 
-        status_frame = tk.Frame(body, bg=CARD)
-        status_frame.pack(fill=tk.X, pady=(0, 12))
         _render_status()
 
+        # Controle de Sync em tempo real
+        sync_var = tk.BooleanVar(value=self.auth.sync_enabled())
+
+        def _toggle_sync():
+            self.auth.set_sync_enabled(sync_var.get())
+            self._iniciar_sync_se_permitido()
+
+        sync_row = tk.Frame(body, bg=p["card"])
+        sync_row.pack(fill=tk.X, pady=(0, 10))
+        tk.Checkbutton(
+            sync_row, text="Sincronizar conversas e agenda em tempo real (celular ↔ PC)",
+            variable=sync_var, command=_toggle_sync,
+            bg=p["card"], fg=p["text"], selectcolor=p["primary"],
+            activebackground=p["card"], activeforeground=p["text"], font=("Segoe UI", 9, "bold")
+        ).pack(side=tk.LEFT)
+        tk.Button(
+            sync_row, text="Sync agora", font=("Segoe UI", 8, "bold"),
+            bg=p["input_bg"], fg=p["text"], relief=tk.FLAT, padx=8, pady=3, cursor="hand2",
+            command=lambda: threading.Thread(target=self.sync.sync_once, daemon=True).start()
+        ).pack(side=tk.RIGHT)
+
         # Configuração OAuth / Firebase
-        tk.Label(body, text="Firebase Web API Key (projeto gart-afa3e)", font=("Segoe UI", 8, "bold"), bg=CARD, fg=MUTED).pack(anchor="w")
-        entry_fb_key = tk.Entry(body, font=("Segoe UI", 9), bg=INPUT_BG, fg=TEXT, insertbackground=TEXT, relief=tk.FLAT, show="*")
+        tk.Label(body, text="Firebase Project ID", font=("Segoe UI", 8, "bold"), bg=p["card"], fg=p["muted"]).pack(anchor="w")
+        entry_pid = tk.Entry(body, font=("Segoe UI", 9), bg=p["input_bg"], fg=p["text"], insertbackground=p["text"], relief=tk.FLAT)
+        entry_pid.insert(0, self.auth.project_id())
+        entry_pid.pack(fill=tk.X, ipady=4, pady=(2, 6))
+
+        tk.Label(body, text="Firebase Web API Key (projeto gart-afa3e)", font=("Segoe UI", 8, "bold"), bg=p["card"], fg=p["muted"]).pack(anchor="w")
+        entry_fb_key = tk.Entry(body, font=("Segoe UI", 9), bg=p["input_bg"], fg=p["text"], insertbackground=p["text"], relief=tk.FLAT, show="*")
         entry_fb_key.insert(0, self.auth.config.get("firebase_api_key", ""))
-        entry_fb_key.pack(fill=tk.X, ipady=5, pady=(2, 8))
+        entry_fb_key.pack(fill=tk.X, ipady=4, pady=(2, 6))
 
-        tk.Label(body, text="Google OAuth Client ID (tipo Desktop App)", font=("Segoe UI", 8, "bold"), bg=CARD, fg=MUTED).pack(anchor="w")
-        entry_cid = tk.Entry(body, font=("Segoe UI", 9), bg=INPUT_BG, fg=TEXT, insertbackground=TEXT, relief=tk.FLAT)
+        tk.Label(body, text="Google OAuth Client ID (tipo Desktop App)", font=("Segoe UI", 8, "bold"), bg=p["card"], fg=p["muted"]).pack(anchor="w")
+        entry_cid = tk.Entry(body, font=("Segoe UI", 9), bg=p["input_bg"], fg=p["text"], insertbackground=p["text"], relief=tk.FLAT)
         entry_cid.insert(0, self.auth.config.get("google_client_id", ""))
-        entry_cid.pack(fill=tk.X, ipady=5, pady=(2, 8))
+        entry_cid.pack(fill=tk.X, ipady=4, pady=(2, 6))
 
-        tk.Label(body, text="Google Client Secret (opcional se exigido pelo Desktop client)", font=("Segoe UI", 8, "bold"), bg=CARD, fg=MUTED).pack(anchor="w")
-        entry_csec = tk.Entry(body, font=("Segoe UI", 9), bg=INPUT_BG, fg=TEXT, insertbackground=TEXT, relief=tk.FLAT, show="*")
+        tk.Label(body, text="Google Client Secret (opcional)", font=("Segoe UI", 8, "bold"), bg=p["card"], fg=p["muted"]).pack(anchor="w")
+        entry_csec = tk.Entry(body, font=("Segoe UI", 9), bg=p["input_bg"], fg=p["text"], insertbackground=p["text"], relief=tk.FLAT, show="*")
         entry_csec.insert(0, self.auth.config.get("google_client_secret", ""))
-        entry_csec.pack(fill=tk.X, ipady=5, pady=(2, 8))
+        entry_csec.pack(fill=tk.X, ipady=4, pady=(2, 6))
 
         def _salvar_cfg():
-            self.auth.save_config(entry_fb_key.get(), entry_cid.get(), entry_csec.get())
-            messagebox.showinfo("Salvo", "Configuração OAuth/Firebase salva localmente em %APPDATA%\\GART.", parent=win)
+            self.auth.save_config(entry_fb_key.get(), entry_cid.get(), entry_csec.get(), entry_pid.get())
+            messagebox.showinfo("Salvo", "Configuração OAuth/Firebase salva em %APPDATA%\\GART.", parent=win)
 
-        tk.Button(body, text="Salvar configuração OAuth", font=("Segoe UI", 9), bg=INPUT_BG, fg=TEXT, relief=tk.FLAT, pady=5, cursor="hand2", command=_salvar_cfg).pack(fill=tk.X, pady=(0, 12))
+        tk.Button(body, text="Salvar configuração OAuth", font=("Segoe UI", 8, "bold"), bg=p["input_bg"], fg=p["text"], relief=tk.FLAT, pady=5, cursor="hand2", command=_salvar_cfg).pack(fill=tk.X, pady=(0, 8))
 
-        lbl_auth_msg = tk.Label(body, text="", font=("Segoe UI", 9), bg=CARD, fg=SKY, wraplength=460, justify="left")
+        lbl_auth_msg = tk.Label(body, text="", font=("Segoe UI", 8, "bold"), bg=p["card"], fg=p["sky"], wraplength=480, justify="left")
         lbl_auth_msg.pack(anchor="w", pady=(0, 6))
 
         def _run_google(link_mode=False):
-            self.auth.save_config(entry_fb_key.get(), entry_cid.get(), entry_csec.get())
-            lbl_auth_msg.config(text="Abrindo seletor de contas Google no navegador…", fg=SKY)
+            self.auth.save_config(entry_fb_key.get(), entry_cid.get(), entry_csec.get(), entry_pid.get())
+            lbl_auth_msg.config(text="Abrindo seletor de contas Google no navegador…", fg=p["sky"])
 
             def _worker():
                 try:
                     user = self.auth.sign_in_or_link_google(link_to_current=link_mode)
                     msg = (
-                        f"Conta Google vinculada com sucesso: {user.get('email')}"
+                        f"Conta Google vinculada: {user.get('email')}. Sync em tempo real ativada!"
                         if link_mode
-                        else f"Conectado como {user.get('displayName') or user.get('email')}"
+                        else f"Conectado como {user.get('displayName') or user.get('email')}. Sync em tempo real ativada!"
                     )
-                    self.root.after(0, lambda: (lbl_auth_msg.config(text=msg, fg=SUCCESS), _render_status()))
+                    self.root.after(0, lambda: (
+                        lbl_auth_msg.config(text=msg, fg=p["success"]),
+                        _render_status(),
+                        self._iniciar_sync_se_permitido(),
+                    ))
                 except Exception as e:
-                    self.root.after(0, lambda: lbl_auth_msg.config(text=f"Erro: {e}", fg=DANGER))
+                    self.root.after(0, lambda: lbl_auth_msg.config(text=f"Erro: {e}", fg=p["danger"]))
 
             threading.Thread(target=_worker, daemon=True).start()
 
         tk.Button(
             body, text="G  Entrar / Trocar conta Google (OAuth)", font=("Segoe UI", 10, "bold"),
-            bg=PRIMARY, fg=TEXT, activebackground=PRIMARY_HOVER, activeforeground=TEXT,
+            bg=p["primary"], fg="#FFFFFF", activebackground=p["primary_hover"], activeforeground="#FFFFFF",
             relief=tk.FLAT, pady=8, cursor="hand2", command=lambda: _run_google(False)
-        ).pack(fill=tk.X, pady=3)
+        ).pack(fill=tk.X, pady=2)
 
         tk.Button(
             body, text="🔗 Vincular Google à conta Firebase atual", font=("Segoe UI", 9, "bold"),
-            bg="#0284C7", fg=TEXT, relief=tk.FLAT, pady=6, cursor="hand2", command=lambda: _run_google(True)
-        ).pack(fill=tk.X, pady=3)
+            bg="#0284C7", fg="#FFFFFF", relief=tk.FLAT, pady=6, cursor="hand2", command=lambda: _run_google(True)
+        ).pack(fill=tk.X, pady=2)
 
-        # Login e-mail/senha para vincular depois
-        tk.Label(body, text="Ou entrar com E-mail/Senha Firebase", font=("Segoe UI", 8, "bold"), bg=CARD, fg=MUTED).pack(anchor="w", pady=(10, 2))
-        row_em = tk.Frame(body, bg=CARD)
+        # Login e-mail/senha Firebase
+        tk.Label(body, text="Ou entrar com E-mail/Senha Firebase", font=("Segoe UI", 8, "bold"), bg=p["card"], fg=p["muted"]).pack(anchor="w", pady=(8, 2))
+        row_em = tk.Frame(body, bg=p["card"])
         row_em.pack(fill=tk.X)
-        e_mail = tk.Entry(row_em, font=("Segoe UI", 9), bg=INPUT_BG, fg=TEXT, insertbackground=TEXT, relief=tk.FLAT)
+        e_mail = tk.Entry(row_em, font=("Segoe UI", 9), bg=p["input_bg"], fg=p["text"], insertbackground=p["text"], relief=tk.FLAT)
         e_mail.pack(side=tk.LEFT, fill=tk.X, expand=True, ipady=4, padx=(0, 4))
-        e_pass = tk.Entry(row_em, font=("Segoe UI", 9), bg=INPUT_BG, fg=TEXT, insertbackground=TEXT, relief=tk.FLAT, show="*")
+        e_pass = tk.Entry(row_em, font=("Segoe UI", 9), bg=p["input_bg"], fg=p["text"], insertbackground=p["text"], relief=tk.FLAT, show="*")
         e_pass.pack(side=tk.LEFT, fill=tk.X, expand=True, ipady=4, padx=(4, 0))
 
         def _email_login(create=False):
-            self.auth.save_config(entry_fb_key.get(), entry_cid.get(), entry_csec.get())
+            self.auth.save_config(entry_fb_key.get(), entry_cid.get(), entry_csec.get(), entry_pid.get())
             try:
                 user = self.auth.sign_in_email_password(e_mail.get(), e_pass.get(), create=create)
-                lbl_auth_msg.config(text=f"Conectado: {user.get('email')}. Agora você pode clicar em Vincular Google.", fg=SUCCESS)
+                lbl_auth_msg.config(text=f"Conectado: {user.get('email')}. Sync ativada!", fg=p["success"])
                 _render_status()
+                self._iniciar_sync_se_permitido()
             except Exception as ex:
-                lbl_auth_msg.config(text=f"Erro: {ex}", fg=DANGER)
+                lbl_auth_msg.config(text=f"Erro: {ex}", fg=p["danger"])
 
-        row_eb = tk.Frame(body, bg=CARD)
+        row_eb = tk.Frame(body, bg=p["card"])
         row_eb.pack(fill=tk.X, pady=(6, 4))
-        tk.Button(row_eb, text="Entrar (E-mail)", bg=INPUT_BG, fg=TEXT, relief=tk.FLAT, pady=4, command=lambda: _email_login(False)).pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 3))
-        tk.Button(row_eb, text="Criar conta", bg=INPUT_BG, fg=TEXT, relief=tk.FLAT, pady=4, command=lambda: _email_login(True)).pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(3, 3))
-        tk.Button(row_eb, text="Sair", bg="#7F1D1D", fg=TEXT, relief=tk.FLAT, pady=4, command=lambda: (self.auth.sign_out(), _render_status(), lbl_auth_msg.config(text="Você saiu da conta.", fg=WARNING))).pack(side=tk.LEFT, padx=(3, 0))
+        tk.Button(row_eb, text="Entrar (E-mail)", bg=p["input_bg"], fg=p["text"], relief=tk.FLAT, pady=4, command=lambda: _email_login(False)).pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 3))
+        tk.Button(row_eb, text="Criar conta", bg=p["input_bg"], fg=p["text"], relief=tk.FLAT, pady=4, command=lambda: _email_login(True)).pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(3, 3))
+        tk.Button(
+            row_eb, text="Sair", bg=p["danger_bg"], fg="#FFFFFF", relief=tk.FLAT, pady=4,
+            command=lambda: (
+                self.sync.stop(),
+                self.auth.sign_out(),
+                _render_status(),
+                self._iniciar_sync_se_permitido(),
+                lbl_auth_msg.config(text="Você saiu da conta.", fg=p["warning"]),
+            )
+        ).pack(side=tk.LEFT, padx=(3, 0))
 
     # =========================================================================
     # VOZ, STATUS & UTILIDADES
@@ -595,10 +834,10 @@ class GartApp:
             return
         self.voz_ativa = not self.voz_ativa
         if self.voz_ativa:
-            self.btn_voz.config(text="🔊 Voz: ON", fg=SUCCESS)
+            self.btn_voz.config(text="🔊 Voz: ON", fg=self.palette["success"])
             self.falar_texto("Voz natural ativada.")
         else:
-            self.btn_voz.config(text="🔇 Voz: OFF", fg=MUTED)
+            self.btn_voz.config(text="🔇 Voz: OFF", fg=self.palette["muted"])
             if VOZ_NEURAL_DISPONIVEL:
                 try:
                     pygame.mixer.music.stop()
@@ -658,8 +897,8 @@ class GartApp:
         if self.ouvindo:
             return
         self.ouvindo = True
-        self.root.after(0, lambda: self.btn_mic.config(text="🔴 Ouvindo...", bg=DANGER))
-        self.atualizar_status("● Ouvindo seu microfone...", "#A78BFA")
+        self.root.after(0, lambda: self.btn_mic.config(text="🔴 Ouvindo...", bg=self.palette["danger"]))
+        self.atualizar_status("● Ouvindo seu microfone...", self.palette["gart_tag"])
 
         def _ouvir():
             recognizer = sr.Recognizer()
@@ -667,7 +906,7 @@ class GartApp:
                 with sr.Microphone() as source:
                     recognizer.adjust_for_ambient_noise(source, duration=0.5)
                     audio = recognizer.listen(source, timeout=6, phrase_time_limit=12)
-                self.atualizar_status("● Convertendo voz em texto...", SKY)
+                self.atualizar_status("● Convertendo voz em texto...", self.palette["sky"])
                 frase = recognizer.recognize_google(audio, language="pt-BR").strip()
                 frase_limpa = frase
                 for prefixo in ["gart,", "garti,", "gartie,", "gart ", "garti "]:
@@ -686,7 +925,7 @@ class GartApp:
             finally:
                 self.ouvindo = False
                 self.root.after(0, lambda: self.btn_mic.config(text="🎙️ Falar", bg="#7C3AED"))
-                self.atualizar_status("● Online e pronto", SUCCESS)
+                self.atualizar_status("● Online e pronto", self.palette["success"])
 
         threading.Thread(target=_ouvir, daemon=True).start()
 
@@ -696,30 +935,32 @@ class GartApp:
             return
         self.entry_falha.delete(0, tk.END)
         mensagem_falha = f"[NÃO FUNCIONOU]: {relato}"
-        self.historico.append({"role": "user", "content": mensagem_falha})
-        self.salvar_memoria_json()
+        self._adicionar_mensagem_historico("user", mensagem_falha)
         self.escrever_chat(f"\n⚠️ {mensagem_falha}\n", "aviso")
-        self.atualizar_status("● Falha salva no histórico", WARNING)
+        self.atualizar_status("● Falha salva no histórico", self.palette["warning"])
 
     def verificar_dependencias(self):
         if not OPENAI_DISPONIVEL:
             self.escrever_chat("❌ Biblioteca 'openai' não instalada.\n", "erro")
-            self.atualizar_status("● Erro de biblioteca", DANGER)
+            self.atualizar_status("● Erro de biblioteca", self.palette["danger"])
         elif not self.client:
-            self.escrever_chat("⚠️ Chave Groq não configurada. Clique em '🔑 Chave Groq' no topo (comandos locais ainda funcionam).\n" + "─" * 56 + "\n", "aviso")
+            self.escrever_chat("⚠️ Chave Groq não configurada. Clique em '🔑 Groq' no topo (comandos locais ainda funcionam).\n" + "─" * 56 + "\n", "aviso")
         else:
-            self.escrever_chat("GART pronto! Use o Estúdio na barra lateral ou peça slides, PDFs, Word e planilhas no chat.\n" + "─" * 56 + "\n", "sucesso")
+            self.escrever_chat("GART pronto! Conecte sua conta Google para sincronizar conversas com o celular em tempo real.\n" + "─" * 56 + "\n", "sucesso")
 
     def escrever_chat(self, texto, tag="normal"):
         def _append():
+            if not self.chat_box.winfo_exists():
+                return
             self.chat_box.config(state=tk.NORMAL)
             self.chat_box.insert(tk.END, texto, tag)
             self.chat_box.see(tk.END)
             self.chat_box.config(state=tk.DISABLED)
         self.root.after(0, _append)
 
-    def atualizar_status(self, texto, cor=SUCCESS):
-        self.root.after(0, lambda: self.lbl_status.config(text=texto, fg=cor))
+    def atualizar_status(self, texto, cor=None):
+        c = cor or self.palette["success"]
+        self.root.after(0, lambda: self.lbl_status.config(text=texto, fg=c) if self.lbl_status.winfo_exists() else None)
 
     def usar_atalho(self, cmd):
         if cmd == "CALENDARIO":
@@ -780,10 +1021,19 @@ class GartApp:
             return "md"
         return None
 
+    def _historico_para_api(self):
+        """Envia somente role e content aceitos pela API Groq (sem id/createdAt locais)."""
+        limpo = []
+        for msg in self.historico:
+            if isinstance(msg, dict) and msg.get("role") in ("system", "user", "assistant"):
+                limpo.append({"role": msg["role"], "content": str(msg.get("content", ""))})
+        return limpo
+
     def processar_comando(self, comando):
         comando = self.normalizar_comando_automacao(comando)
 
         if comando.lower() in ["sair", "exit"]:
+            self.sync.stop()
             self.salvar_memoria_json()
             self.falar_texto("Desligando o GART. Até logo!")
             time.sleep(1)
@@ -808,7 +1058,7 @@ class GartApp:
             return
 
         if comando.lower().startswith("@computador"):
-            self.atualizar_status("● Executando automação...", WARNING)
+            self.atualizar_status("● Executando automação...", self.palette["warning"])
             sub_comando = comando.replace("@computador", "").strip()
             sub_lower = sub_comando.lower()
             pasta_atual = self.diretorio_app
@@ -819,9 +1069,9 @@ class GartApp:
             if fmt_doc and any(v in sub_lower for v in ("cri", "ger", "faz", "faç", "mont", "nov")):
                 if not self.client:
                     self.escrever_chat("❌ Configure a chave Groq para gerar documentos com IA.\n", "erro")
-                    self.atualizar_status("● Online e pronto", SUCCESS)
+                    self.atualizar_status("● Online e pronto")
                     return
-                self.atualizar_status(f"● Gerando {fmt_doc.upper()} com IA...", SKY)
+                self.atualizar_status(f"● Gerando {fmt_doc.upper()} com IA...", self.palette["sky"])
                 try:
                     msgs = prompt_estruturado_para_formato(fmt_doc, sub_comando, "", "Padrão")
                     resp = self.client.chat.completions.create(model=self.MODELO, messages=msgs, temperature=0.4)
@@ -831,7 +1081,7 @@ class GartApp:
                     self.falar_texto(f"Arquivo {fmt_doc} criado com sucesso.")
                 except Exception as e:
                     self.escrever_chat(f"❌ Erro ao gerar {fmt_doc.upper()}: {e}\n", "erro")
-                self.atualizar_status("● Online e pronto", SUCCESS)
+                self.atualizar_status("● Online e pronto")
                 return
 
             # 2. CRIAR PASTA
@@ -850,7 +1100,7 @@ class GartApp:
                     self.falar_texto(f"Pasta {nome_pasta} criada.")
                 except Exception as e:
                     self.escrever_chat(f"❌ Erro ao criar pasta: {e}\n", "erro")
-                self.atualizar_status("● Online e pronto", SUCCESS)
+                self.atualizar_status("● Online e pronto")
                 return
 
             # 3. CRIAR ARQUIVO
@@ -874,14 +1124,14 @@ class GartApp:
                     self.falar_texto(f"Arquivo {nome_arquivo} criado.")
                 except Exception as e:
                     self.escrever_chat(f"❌ Erro ao criar arquivo: {e}\n", "erro")
-                self.atualizar_status("● Online e pronto", SUCCESS)
+                self.atualizar_status("● Online e pronto")
                 return
 
             # 4. EXCLUIR
             if sub_lower.startswith(("excluir", "apagar", "deletar", "remova", "remover")):
                 alvo = None
-                for p in sub_comando.split():
-                    cand = p.strip(" .,'\"`")
+                for pt in sub_comando.split():
+                    cand = pt.strip(" .,'\"`")
                     if len(cand) > 1 and cand.lower() not in ("excluir", "apagar", "deletar", "remova", "remover", "o", "a", "arquivo", "pasta"):
                         alvo = self.buscar_caminho_global(cand)
                         if alvo:
@@ -897,7 +1147,7 @@ class GartApp:
                             self.escrever_chat(f"❌ Erro ao excluir: {e}\n", "erro")
                 else:
                     self.escrever_chat("❌ Item não encontrado.\n", "erro")
-                self.atualizar_status("● Online e pronto", SUCCESS)
+                self.atualizar_status("● Online e pronto")
                 return
 
             # 5. MOVER
@@ -906,8 +1156,8 @@ class GartApp:
                     partes = sub_lower.split("para")
                     destino_termo = partes[1].strip(" .,'\"`").lower()
                     origem_path = None
-                    for p in partes[0].split():
-                        cand = p.strip(" .,'\"`")
+                    for pt in partes[0].split():
+                        cand = pt.strip(" .,'\"`")
                         if len(cand) > 1 and cand.lower() not in ("mover", "mova", "o", "arquivo", "pasta"):
                             origem_path = self.buscar_caminho_global(cand)
                             if origem_path:
@@ -929,14 +1179,14 @@ class GartApp:
                         self.escrever_chat("❌ Origem não encontrada.\n", "erro")
                 else:
                     self.escrever_chat("⚠️ Use: @computador mover [item] para [destino]\n", "aviso")
-                self.atualizar_status("● Online e pronto", SUCCESS)
+                self.atualizar_status("● Online e pronto")
                 return
 
             # 6. LER
             if sub_lower.startswith(("leia", "ler", "conteúdo", "o que tem")):
                 arquivo_alvo = None
-                for p in sub_comando.split():
-                    cand = p.strip(" .,'\"`")
+                for pt in sub_comando.split():
+                    cand = pt.strip(" .,'\"`")
                     if len(cand) > 1 and cand.lower() not in ("leia", "ler", "o", "que", "tem", "no", "arquivo", "conteudo"):
                         encontrado = self.buscar_caminho_global(cand)
                         if encontrado and os.path.isfile(encontrado):
@@ -952,13 +1202,13 @@ class GartApp:
                         self.escrever_chat(f"❌ Erro ao ler: {e}\n", "erro")
                 else:
                     self.escrever_chat("❌ Arquivo não encontrado.\n", "erro")
-                self.atualizar_status("● Online e pronto", SUCCESS)
+                self.atualizar_status("● Online e pronto")
                 return
 
             # 7. MODIFICAR CÓDIGO
             arquivo_alvo = None
-            for p in sub_comando.split():
-                cand = p.strip(" .,'\"`")
+            for pt in sub_comando.split():
+                cand = pt.strip(" .,'\"`")
                 if len(cand) > 2 and cand.lower() not in ("escreva", "modifique", "mude", "altere", "arquivo", "no", "final", "do", "para", "com", "melhore", "adicione", "crie"):
                     encontrado = self.buscar_caminho_global(cand)
                     if encontrado and os.path.isfile(encontrado) and os.path.abspath(encontrado) != os.path.abspath(__file__):
@@ -973,7 +1223,7 @@ class GartApp:
                         conteudo_atual = f.read()
                 except Exception as e:
                     self.escrever_chat(f"❌ Erro ao ler arquivo: {e}\n", "erro")
-                    self.atualizar_status("● Online e pronto", SUCCESS)
+                    self.atualizar_status("● Online e pronto")
                     return
 
                 prompt_alt = [
@@ -1009,36 +1259,38 @@ class GartApp:
                     self.escrever_chat("⚠️ Alteração bloqueada por segurança (resposta incompleta).\n", "aviso")
             else:
                 self.escrever_chat("❌ Nenhum arquivo correspondente encontrado (ou Groq não configurada).\n", "erro")
-            self.atualizar_status("● Online e pronto", SUCCESS)
+            self.atualizar_status("● Online e pronto")
             return
 
-        # CONVERSA GERAL
+        # CONVERSA GERAL (sincronizada em tempo real via Firebase)
         if not OPENAI_DISPONIVEL or not self.client:
             self.escrever_chat("❌ Configure a chave Groq no topo para conversar com a IA.\n", "erro")
             return
 
-        self.atualizar_status("● GART está pensando...", SKY)
-        self.historico.append({"role": "user", "content": comando})
-        self.salvar_memoria_json()
+        self.atualizar_status("● GART está pensando...", self.palette["sky"])
+        self._adicionar_mensagem_historico("user", comando)
 
         for _ in range(3):
             try:
-                resp = self.client.chat.completions.create(model=self.MODELO, messages=self.historico, temperature=0.6)
+                resp = self.client.chat.completions.create(
+                    model=self.MODELO,
+                    messages=self._historico_para_api(),
+                    temperature=0.6,
+                )
                 ultima_resposta = resp.choices[0].message.content or ""
-                self.historico.append({"role": "assistant", "content": ultima_resposta})
-                self.salvar_memoria_json()
+                self._adicionar_mensagem_historico("assistant", ultima_resposta)
                 self.escrever_chat("GART:\n", "gart")
                 self.escrever_chat(f"{ultima_resposta}\n", "normal")
                 self.falar_texto(ultima_resposta)
                 break
             except Exception as e:
                 if "429" in str(e):
-                    self.atualizar_status("● Limite atingido, aguardando 5s...", WARNING)
+                    self.atualizar_status("● Limite atingido, aguardando 5s...", self.palette["warning"])
                     time.sleep(5)
                 else:
                     self.escrever_chat(f"❌ Erro na IA: {e}\n", "erro")
                     break
-        self.atualizar_status("● Online e pronto", SUCCESS)
+        self.atualizar_status("● Online e pronto")
 
 
 if __name__ == "__main__":

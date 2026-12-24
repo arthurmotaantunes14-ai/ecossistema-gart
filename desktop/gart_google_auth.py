@@ -7,6 +7,8 @@ import json
 import os
 import secrets
 import threading
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import webbrowser
@@ -18,6 +20,8 @@ class GartGoogleFirebaseAuth:
     e prompt=select_account (permite escolher qualquer conta Google), trocando o
     id_token Google diretamente com o Firebase Auth (signInWithIdp) ou vinculando
     a conta Google a uma conta Firebase e-mail/senha existente.
+    Também renova o idToken automaticamente via refreshToken para manter a
+    sincronização em tempo real ativa.
     """
 
     def __init__(self, base_dir):
@@ -26,8 +30,11 @@ class GartGoogleFirebaseAuth:
         self.session_path = os.path.join(base_dir, ".gart_firebase_session.json")
         self.config = self._load_json(self.config_path, {
             "firebase_api_key": "",
+            "firebase_project_id": "gart-afa3e",
             "google_client_id": "",
             "google_client_secret": "",
+            "theme_mode": "auto",
+            "sync_enabled": True,
         })
         self.session = self._load_json(self.session_path, {})
 
@@ -35,7 +42,11 @@ class GartGoogleFirebaseAuth:
         try:
             with open(path, "r", encoding="utf-8") as f:
                 data = json.load(f)
-            return data if isinstance(data, dict) else dict(default)
+            if isinstance(data, dict):
+                merged = dict(default)
+                merged.update(data)
+                return merged
+            return dict(default)
         except Exception:
             return dict(default)
 
@@ -44,13 +55,31 @@ class GartGoogleFirebaseAuth:
         with open(path, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, indent=2)
 
-    def save_config(self, firebase_api_key, google_client_id, google_client_secret=""):
-        self.config = {
-            "firebase_api_key": firebase_api_key.strip(),
-            "google_client_id": google_client_id.strip(),
-            "google_client_secret": google_client_secret.strip(),
-        }
+    def save_config(self, firebase_api_key, google_client_id, google_client_secret="", project_id=None):
+        self.config["firebase_api_key"] = firebase_api_key.strip()
+        self.config["google_client_id"] = google_client_id.strip()
+        self.config["google_client_secret"] = google_client_secret.strip()
+        if project_id is not None:
+            self.config["firebase_project_id"] = project_id.strip() or "gart-afa3e"
         self._save_json(self.config_path, self.config)
+
+    def set_theme_mode(self, mode):
+        if mode in ("auto", "light", "dark"):
+            self.config["theme_mode"] = mode
+            self._save_json(self.config_path, self.config)
+
+    def theme_mode(self):
+        return self.config.get("theme_mode", "auto")
+
+    def set_sync_enabled(self, enabled):
+        self.config["sync_enabled"] = bool(enabled)
+        self._save_json(self.config_path, self.config)
+
+    def sync_enabled(self):
+        return bool(self.config.get("sync_enabled", True))
+
+    def project_id(self):
+        return self.config.get("firebase_project_id", "gart-afa3e") or "gart-afa3e"
 
     def is_configured(self):
         return bool(self.config.get("firebase_api_key") and self.config.get("google_client_id"))
@@ -65,6 +94,41 @@ class GartGoogleFirebaseAuth:
                 os.remove(self.session_path)
             except OSError:
                 pass
+
+    def ensure_valid_token(self):
+        """Retorna um idToken válido do Firebase, renovando via refreshToken se necessário."""
+        if not self.session.get("localId"):
+            return None
+        expires_at = float(self.session.get("expiresAt", 0))
+        if self.session.get("idToken") and time.time() < expires_at - 120:
+            return self.session["idToken"]
+
+        refresh_token = self.session.get("refreshToken", "").strip()
+        api_key = self.config.get("firebase_api_key", "").strip()
+        if not refresh_token or not api_key:
+            return self.session.get("idToken")
+
+        url = f"https://securetoken.googleapis.com/v1/token?key={urllib.parse.quote(api_key)}"
+        data = urllib.parse.urlencode({
+            "grant_type": "refresh_token",
+            "refresh_token": refresh_token,
+        }).encode("utf-8")
+        req = urllib.request.Request(
+            url,
+            data=data,
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                res = json.loads(resp.read().decode("utf-8"))
+            self.session["idToken"] = res.get("id_token", self.session.get("idToken", ""))
+            self.session["refreshToken"] = res.get("refresh_token", refresh_token)
+            self.session["expiresAt"] = time.time() + int(res.get("expires_in", 3600))
+            self._save_json(self.session_path, self.session)
+            return self.session["idToken"]
+        except Exception:
+            return self.session.get("idToken")
 
     def _post_json(self, url, payload, headers=None):
         body = json.dumps(payload).encode("utf-8")
@@ -102,6 +166,7 @@ class GartGoogleFirebaseAuth:
             "displayName": res.get("displayName", ""),
             "idToken": res.get("idToken", ""),
             "refreshToken": res.get("refreshToken", ""),
+            "expiresAt": time.time() + int(res.get("expiresIn", 3600)),
             "providers": ["password"],
         }
         self._save_json(self.session_path, self.session)
@@ -145,7 +210,9 @@ class GartGoogleFirebaseAuth:
                     if result["code"]
                     else f"<h2>Falha no login Google</h2><p>{result['error']}</p>"
                 )
-                self.wfile.write(f"<html><body style='font-family:Segoe UI;text-align:center;padding:40px'>{msg}</body></html>".encode("utf-8"))
+                self.wfile.write(
+                    f"<html><body style='font-family:Segoe UI;text-align:center;padding:40px'>{msg}</body></html>".encode("utf-8")
+                )
                 done.set()
 
             def log_message(self, format, *args):
@@ -183,7 +250,6 @@ class GartGoogleFirebaseAuth:
             server.shutdown()
             server.server_close()
 
-        # Troca authorization code por id_token do Google
         token_data = {
             "client_id": client_id,
             "code": result["code"],
@@ -211,7 +277,6 @@ class GartGoogleFirebaseAuth:
         if not google_id_token:
             raise RuntimeError("O Google não retornou id_token. Confira os escopos OAuth.")
 
-        # Conecta ou vincula ao Firebase Auth (signInWithIdp)
         fb_url = f"https://identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key={urllib.parse.quote(api_key)}"
         payload = {
             "postBody": f"id_token={urllib.parse.quote(google_id_token)}&providerId=google.com",
@@ -219,8 +284,8 @@ class GartGoogleFirebaseAuth:
             "returnIdpCredential": True,
             "returnSecureToken": True,
         }
-        if link_to_current and self.session.get("idToken"):
-            payload["idToken"] = self.session["idToken"]
+        if link_to_current and self.ensure_valid_token():
+            payload["idToken"] = self.ensure_valid_token()
 
         fb_res = self._post_json(fb_url, payload)
         providers = set(self.session.get("providers", [])) if link_to_current else set()
@@ -232,6 +297,7 @@ class GartGoogleFirebaseAuth:
             "photoUrl": fb_res.get("photoUrl", ""),
             "idToken": fb_res.get("idToken", ""),
             "refreshToken": fb_res.get("refreshToken", ""),
+            "expiresAt": time.time() + int(fb_res.get("expiresIn", 3600)),
             "providers": sorted(providers),
         }
         self._save_json(self.session_path, self.session)

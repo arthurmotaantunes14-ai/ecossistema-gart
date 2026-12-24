@@ -28,7 +28,10 @@ jobs:
       - name: Montar Gart.exe
         run: >-
           python -m PyInstaller --noconfirm --clean --onefile --windowed
-          --name Gart --paths desktop --collect-all pygame
+          --name Gart --icon desktop/gart_logo.ico
+          --add-data "desktop/gart_logo.png;."
+          --add-data "desktop/gart_logo.ico;."
+          --paths desktop --collect-all pygame
           --collect-all edge_tts --collect-all speech_recognition
           --collect-all pptx --collect-all docx --collect-all openpyxl
           --collect-all reportlab --collect-all openai
