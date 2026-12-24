@@ -11,7 +11,25 @@ Projeto privado do GART com duas frentes: o app Android e a versão de computado
 
 O resultado é um APK debug para instalar e experimentar. Ele não precisa de Python ou PyDroid no celular. O GitHub Actions compila o app e encerra; ele não hospeda um computador sempre conectado.
 
-## Recursos do app Android 0.7.0
+## Recursos do app Android 0.8.0
+
+- **Estúdio de Documentos (aba Criar e via Chat):** gere arquivos reais direto no aparelho e salve em `Downloads/GART`, com botões **Abrir** e **Compartilhar**:
+  - Slides PowerPoint (`.pptx` 16:9 com capa e tema índigo);
+  - Documentos PDF (`.pdf` A4 com paginação automática);
+  - Documentos Word (`.docx`);
+  - Planilhas CSV (`.csv` UTF-8 BOM para Excel/Sheets);
+  - Apresentações Web interativas (`.html` offline com navegação por teclado e toque);
+  - Notas Markdown (`.md`) e texto (`.txt`).
+- **Conta Google (OAuth) vinculada ao Firebase (aba Conta):**
+  - Seletor de contas Google via Android Credential Manager (com fallback Firebase OAuth `prompt=select_account`);
+  - Vinculação de conta Google a uma conta Firebase e-mail/senha existente (mesmo UID);
+  - Troca de conta Google, desvinculação e ativação/pausa da sincronização Firestore (`gart-afa3e`);
+  - Campo opcional para informar manualmente o Web Client ID OAuth.
+- **Interface renovada:** paleta slate-indigo, cabeçalho com ícone Gart e status da conta, bolhas selecionáveis com botão **Copiar**, cartões de documentos inline no chat, barra de navegação com 4 abas (`Chat`, `Criar`, `Agenda`, `Conta`).
+- Chat Android chamando a API da Groq por HTTPS (texto, análise de imagem Qwen 3.8 27B, voz entrada/saída, busca web e tool calling para lembretes e documentos).
+- Consulte [docs/google-oauth-firebase.md](docs/google-oauth-firebase.md) para habilitar o provedor Google e baixar o `app/google-services.json`.
+
+## Recursos anteriores (0.7.0)
 
 - Chat Android chamando a API da Groq por HTTPS. Ao enviar o histórico, o app envia apenas os campos de mensagem aceitos pela API; os metadados locais de sincronização ficam de fora.
 - Botão para anexar imagem e pedir análise visual ao modelo Qwen 3.8 27B, quando esse modelo estiver disponível para a chave Groq configurada.

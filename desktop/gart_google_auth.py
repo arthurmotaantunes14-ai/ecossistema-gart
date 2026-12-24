@@ -1,0 +1,238 @@
+"""Login Google OAuth 2.0 (PKCE + seletor de conta) vinculado ao Firebase Auth (gart-afa3e)."""
+
+import base64
+import hashlib
+import http.server
+import json
+import os
+import secrets
+import threading
+import urllib.parse
+import urllib.request
+import webbrowser
+
+
+class GartGoogleFirebaseAuth:
+    """
+    Gerencia autenticação Google OAuth no Windows usando fluxo loopback com PKCE
+    e prompt=select_account (permite escolher qualquer conta Google), trocando o
+    id_token Google diretamente com o Firebase Auth (signInWithIdp) ou vinculando
+    a conta Google a uma conta Firebase e-mail/senha existente.
+    """
+
+    def __init__(self, base_dir):
+        self.base_dir = base_dir
+        self.config_path = os.path.join(base_dir, ".gart_auth_config.json")
+        self.session_path = os.path.join(base_dir, ".gart_firebase_session.json")
+        self.config = self._load_json(self.config_path, {
+            "firebase_api_key": "",
+            "google_client_id": "",
+            "google_client_secret": "",
+        })
+        self.session = self._load_json(self.session_path, {})
+
+    def _load_json(self, path, default):
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            return data if isinstance(data, dict) else dict(default)
+        except Exception:
+            return dict(default)
+
+    def _save_json(self, path, data):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+
+    def save_config(self, firebase_api_key, google_client_id, google_client_secret=""):
+        self.config = {
+            "firebase_api_key": firebase_api_key.strip(),
+            "google_client_id": google_client_id.strip(),
+            "google_client_secret": google_client_secret.strip(),
+        }
+        self._save_json(self.config_path, self.config)
+
+    def is_configured(self):
+        return bool(self.config.get("firebase_api_key") and self.config.get("google_client_id"))
+
+    def current_user(self):
+        return self.session if self.session.get("localId") else None
+
+    def sign_out(self):
+        self.session = {}
+        if os.path.exists(self.session_path):
+            try:
+                os.remove(self.session_path)
+            except OSError:
+                pass
+
+    def _post_json(self, url, payload, headers=None):
+        body = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(
+            url,
+            data=body,
+            headers={"Content-Type": "application/json", **(headers or {})},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=25) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            raw = e.read().decode("utf-8", errors="replace")
+            try:
+                msg = json.loads(raw).get("error", {}).get("message", raw)
+            except Exception:
+                msg = raw
+            raise RuntimeError(f"Erro Firebase/OAuth ({e.code}): {msg}") from e
+
+    def sign_in_email_password(self, email, password, create=False):
+        api_key = self.config.get("firebase_api_key", "").strip()
+        if not api_key:
+            raise RuntimeError("Informe a Firebase Web API Key antes de entrar.")
+        endpoint = "accounts:signUp" if create else "accounts:signInWithPassword"
+        url = f"https://identitytoolkit.googleapis.com/v1/{endpoint}?key={urllib.parse.quote(api_key)}"
+        res = self._post_json(url, {
+            "email": email.strip(),
+            "password": password,
+            "returnSecureToken": True,
+        })
+        self.session = {
+            "localId": res.get("localId", ""),
+            "email": res.get("email", email.strip()),
+            "displayName": res.get("displayName", ""),
+            "idToken": res.get("idToken", ""),
+            "refreshToken": res.get("refreshToken", ""),
+            "providers": ["password"],
+        }
+        self._save_json(self.session_path, self.session)
+        return self.session
+
+    def sign_in_or_link_google(self, link_to_current=False, timeout_sec=180):
+        """
+        Abre o navegador padrão com o seletor de contas Google (prompt=select_account)
+        e vincula ou autentica no Firebase Auth do projeto gart-afa3e.
+        """
+        api_key = self.config.get("firebase_api_key", "").strip()
+        client_id = self.config.get("google_client_id", "").strip()
+        client_secret = self.config.get("google_client_secret", "").strip()
+        if not api_key or not client_id:
+            raise RuntimeError(
+                "Configure a Firebase Web API Key e o Google OAuth Client ID (tipo Desktop App) antes de continuar."
+            )
+
+        code_verifier = secrets.token_urlsafe(64)
+        digest = hashlib.sha256(code_verifier.encode("ascii")).digest()
+        code_challenge = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+        state = secrets.token_urlsafe(16)
+        result = {"code": None, "error": None}
+        done = threading.Event()
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                parsed = urllib.parse.urlparse(self.path)
+                params = urllib.parse.parse_qs(parsed.query)
+                if params.get("state", [""])[0] != state:
+                    result["error"] = "Estado OAuth inválido."
+                elif "error" in params:
+                    result["error"] = params["error"][0]
+                else:
+                    result["code"] = params.get("code", [None])[0]
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.end_headers()
+                msg = (
+                    "<h2>Conta Google conectada ao GART!</h2><p>Você já pode fechar esta aba e voltar ao app.</p>"
+                    if result["code"]
+                    else f"<h2>Falha no login Google</h2><p>{result['error']}</p>"
+                )
+                self.wfile.write(f"<html><body style='font-family:Segoe UI;text-align:center;padding:40px'>{msg}</body></html>".encode("utf-8"))
+                done.set()
+
+            def log_message(self, format, *args):
+                return
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        port = server.server_address[1]
+        redirect_uri = f"http://127.0.0.1:{port}/callback"
+
+        t = threading.Thread(target=server.serve_forever, daemon=True)
+        t.start()
+
+        try:
+            auth_params = {
+                "client_id": client_id,
+                "redirect_uri": redirect_uri,
+                "response_type": "code",
+                "scope": "openid email profile",
+                "code_challenge": code_challenge,
+                "code_challenge_method": "S256",
+                "state": state,
+                "prompt": "select_account",
+                "access_type": "offline",
+            }
+            auth_url = "https://accounts.google.com/o/oauth2/v2/auth?" + urllib.parse.urlencode(auth_params)
+            webbrowser.open(auth_url)
+
+            if not done.wait(timeout=timeout_sec):
+                raise RuntimeError("Tempo esgotado aguardando a escolha da conta Google no navegador.")
+            if result["error"]:
+                raise RuntimeError(f"Login Google cancelado ou recusado: {result['error']}")
+            if not result["code"]:
+                raise RuntimeError("O Google não retornou o código de autorização.")
+        finally:
+            server.shutdown()
+            server.server_close()
+
+        # Troca authorization code por id_token do Google
+        token_data = {
+            "client_id": client_id,
+            "code": result["code"],
+            "code_verifier": code_verifier,
+            "grant_type": "authorization_code",
+            "redirect_uri": redirect_uri,
+        }
+        if client_secret:
+            token_data["client_secret"] = client_secret
+
+        tok_req = urllib.request.Request(
+            "https://oauth2.googleapis.com/token",
+            data=urllib.parse.urlencode(token_data).encode("utf-8"),
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(tok_req, timeout=25) as resp:
+                tokens = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            raw = e.read().decode("utf-8", errors="replace")
+            raise RuntimeError(f"Erro ao obter token do Google ({e.code}): {raw}") from e
+
+        google_id_token = tokens.get("id_token")
+        if not google_id_token:
+            raise RuntimeError("O Google não retornou id_token. Confira os escopos OAuth.")
+
+        # Conecta ou vincula ao Firebase Auth (signInWithIdp)
+        fb_url = f"https://identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key={urllib.parse.quote(api_key)}"
+        payload = {
+            "postBody": f"id_token={urllib.parse.quote(google_id_token)}&providerId=google.com",
+            "requestUri": "http://localhost",
+            "returnIdpCredential": True,
+            "returnSecureToken": True,
+        }
+        if link_to_current and self.session.get("idToken"):
+            payload["idToken"] = self.session["idToken"]
+
+        fb_res = self._post_json(fb_url, payload)
+        providers = set(self.session.get("providers", [])) if link_to_current else set()
+        providers.add("google.com")
+        self.session = {
+            "localId": fb_res.get("localId", ""),
+            "email": fb_res.get("email", ""),
+            "displayName": fb_res.get("displayName", ""),
+            "photoUrl": fb_res.get("photoUrl", ""),
+            "idToken": fb_res.get("idToken", ""),
+            "refreshToken": fb_res.get("refreshToken", ""),
+            "providers": sorted(providers),
+        }
+        self._save_json(self.session_path, self.session)
+        return self.session

@@ -2,39 +2,45 @@ package app.gart.mobile
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlarmManager
 import android.app.AlertDialog
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
-import android.app.AlarmManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.speech.RecognizerIntent
 import android.speech.tts.TextToSpeech
-import android.util.Base64
 import android.text.InputType
+import android.util.Base64
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
-import java.text.SimpleDateFormat
 import java.text.ParsePosition
+import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
@@ -42,35 +48,62 @@ import java.util.TimeZone
 import java.util.UUID
 
 class MainActivity : Activity() {
-    private val bg = Color.rgb(247, 248, 250)
-    private val panel = Color.WHITE
-    private val cyan = Color.rgb(79, 70, 229)
     private lateinit var root: LinearLayout
     private lateinit var chatPage: LinearLayout
+    private lateinit var studioPage: LinearLayout
     private lateinit var agendaPage: LinearLayout
-    private lateinit var googlePage: LinearLayout
+    private lateinit var accountPage: LinearLayout
+
     private lateinit var chatLines: LinearLayout
     private lateinit var chatScroll: ScrollView
     private lateinit var keyStatus: TextView
+    private lateinit var accountPill: TextView
     private lateinit var messageField: EditText
     private lateinit var imageStatus: TextView
     private lateinit var voiceOutputButton: Button
+
+    private lateinit var agendaSummary: TextView
+    private lateinit var agendaRows: LinearLayout
+    private lateinit var docsListContainer: LinearLayout
+    private lateinit var studioStatus: TextView
+    private lateinit var accountCardBody: LinearLayout
+
     private lateinit var chatNav: Button
+    private lateinit var studioNav: Button
     private lateinit var agendaNav: Button
-    private lateinit var googleNav: Button
+    private lateinit var accountNav: Button
+
     private var apiKey = ""
     private var selectedImageUri: Uri? = null
     private var voiceOutputEnabled = false
     private var textToSpeech: TextToSpeech? = null
+    private var selectedFormat = "pptx"
+    private var selectedLength = "Padrão"
+    private val formatButtons = LinkedHashMap<String, Button>()
+    private val lengthButtons = LinkedHashMap<String, Button>()
+
     private lateinit var messages: JSONArray
-    private val systemPrompt = "Você é o Gart, um assistente prestativo. Responda em português, com clareza e sem enrolar. Você pode criar lembretes na agenda local quando o usuário pedir explicitamente. Só crie se souber o título, a data e o horário; se faltar algum, pergunte antes. Nunca diga que criou se a ferramenta não confirmar. Quando receber resultados de busca, cite links e compare exatamente a mesma versão do produto, incluindo frete e data da consulta; não invente preços nem disponibilidade. Se o usuário usar @celular, trate como comando para recursos desta versão Android; nesta versão você só pode criar lembretes pela agenda. Não alegue que abriu apps, acessou arquivos, alterou configurações ou controlou outras funções do telefone."
+    private val systemPrompt =
+        "Você é o Gart, um assistente prestativo. Responda em português, com clareza e sem enrolar. " +
+            "Você pode criar lembretes na agenda local (create_reminder) quando o usuário pedir explicitamente com título, data e horário. " +
+            "Você também pode gerar arquivos reais no aparelho (create_document): slides PowerPoint (pptx), PDF (pdf), documento Word (docx), planilha (csv), apresentação web interativa (html), markdown (md) ou texto (txt). " +
+            "Quando o usuário pedir para criar/gerar slides, PDF, documento, planilha, apresentação, resumo em arquivo ou notas, chame create_document automaticamente e depois explique brevemente o que foi criado. " +
+            "Nunca diga que criou um lembrete ou arquivo se a ferramenta não confirmar. " +
+            "Quando receber resultados de busca, cite links e compare exatamente a mesma versão do produto, incluindo frete e data da consulta; não invente preços nem disponibilidade. " +
+            "Se o usuário usar @celular, trate como comando para recursos desta versão Android (agenda e geração de documentos)."
     private var sending = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = bg
-        window.navigationBarColor = bg
-        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            window.statusBarColor = UiTheme.bg
+            window.navigationBarColor = UiTheme.surface
+        }
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility =
+            (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR else 0) or
+                (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR else 0)
+
         createNotificationChannel()
         ReminderScheduler.restore(this)
         apiKey = SecureStore.read(this, "groq_api_key").orEmpty()
@@ -81,142 +114,896 @@ class MainActivity : Activity() {
         ensureChatMetadata()
         buildShell()
         startSyncIfAllowed()
+        refreshAccountUi()
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 301)
         }
     }
 
+    // =========================================================================
+    // Shell & Navigation
+    // =========================================================================
     private fun buildShell() {
-        root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(10), dp(18), dp(12)); setBackgroundColor(bg) }
-        val toolbar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        val brand = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        brand.addView(label("Gart", 23f, Color.rgb(30, 35, 45), true))
-        brand.addView(label("Seu espaço de conversa", 12f, Color.rgb(111, 119, 132), false))
-        toolbar.addView(brand, LinearLayout.LayoutParams(0, -2, 1f))
-        toolbar.addView(button("Preferências") { showPreferencesDialog() }, LinearLayout.LayoutParams(dp(112), dp(42)))
-        root.addView(toolbar, LinearLayout.LayoutParams(-1, dp(54)))
-        val tabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(8), 0, dp(8)) }
-        tabs.addView(label("Groq · GPT-OSS 20B", 13f, Color.rgb(111, 119, 132), false), LinearLayout.LayoutParams(0, -2, 1f))
-        root.addView(tabs)
+        root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(UiTheme.bg)
+        }
+
+        // Branded top header
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(10), dp(16), dp(8))
+        }
+        val icon = ImageView(this).apply {
+            setImageResource(R.drawable.ic_gart)
+        }
+        header.addView(icon, LinearLayout.LayoutParams(dp(36), dp(36)))
+
+        val brand = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(10), 0, 0, 0)
+        }
+        brand.addView(UiTheme.label(this, "Gart", 20f, UiTheme.textPrimary, true))
+        brand.addView(UiTheme.label(this, "IA · Slides · PDF · Agenda", 11f, UiTheme.textMuted, false))
+        header.addView(brand, LinearLayout.LayoutParams(0, -2, 1f))
+
+        accountPill = UiTheme.label(this, "Entrar", 12f, UiTheme.primary, true).apply {
+            background = UiTheme.rounded(this@MainActivity, UiTheme.surfaceMuted, 20, UiTheme.borderAccent, 1)
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            gravity = Gravity.CENTER
+            setOnClickListener {
+                showPage(accountPage)
+                refreshAccountUi()
+            }
+        }
+        header.addView(accountPill, LinearLayout.LayoutParams(-2, -2))
+
+        val prefBtn = UiTheme.button(this, "⚙", UiTheme.surface, UiTheme.textSecondary, 12, UiTheme.border) {
+            showPreferencesDialog()
+        }
+        val prefParams = LinearLayout.LayoutParams(dp(36), dp(34)).apply { leftMargin = dp(8) }
+        header.addView(prefBtn, prefParams)
+
+        root.addView(header, LinearLayout.LayoutParams(-1, -2))
+
+        // Pages container
+        val contentHost = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(2), dp(14), dp(8))
+        }
         chatPage = buildChatPage()
+        studioPage = buildStudioPage()
         agendaPage = buildAgendaPage()
-        googlePage = buildGooglePage()
-        root.addView(chatPage, LinearLayout.LayoutParams(-1, 0, 1f))
-        root.addView(agendaPage, LinearLayout.LayoutParams(-1, 0, 1f))
-        root.addView(googlePage, LinearLayout.LayoutParams(-1, 0, 1f))
-        val bottomNav = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; setPadding(0, dp(8), 0, 0) }
+        accountPage = buildAccountPage()
+        contentHost.addView(chatPage, LinearLayout.LayoutParams(-1, 0, 1f))
+        contentHost.addView(studioPage, LinearLayout.LayoutParams(-1, 0, 1f))
+        contentHost.addView(agendaPage, LinearLayout.LayoutParams(-1, 0, 1f))
+        contentHost.addView(accountPage, LinearLayout.LayoutParams(-1, 0, 1f))
+        root.addView(contentHost, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        // Bottom navigation bar
+        val navDivider = View(this).apply { setBackgroundColor(UiTheme.border) }
+        root.addView(navDivider, LinearLayout.LayoutParams(-1, dp(1)))
+
+        val bottomNav = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(UiTheme.surface)
+            setPadding(dp(10), dp(8), dp(10), dp(10))
+        }
         chatNav = navButton("Chat") { showPage(chatPage) }
+        studioNav = navButton("Criar") { showPage(studioPage); refreshDocsList() }
         agendaNav = navButton("Agenda") { showPage(agendaPage); refreshAgenda() }
-        googleNav = navButton("Google") { showPage(googlePage) }
-        bottomNav.addView(chatNav, LinearLayout.LayoutParams(0, dp(48), 1f))
-        bottomNav.addView(agendaNav, LinearLayout.LayoutParams(0, dp(48), 1f))
-        bottomNav.addView(googleNav, LinearLayout.LayoutParams(0, dp(48), 1f))
-        root.addView(bottomNav, LinearLayout.LayoutParams(-1, dp(56)))
+        accountNav = navButton("Conta") { showPage(accountPage); refreshAccountUi() }
+        listOf(chatNav, studioNav, agendaNav, accountNav).forEach { btn ->
+            val p = LinearLayout.LayoutParams(0, dp(42), 1f).apply {
+                leftMargin = dp(3); rightMargin = dp(3)
+            }
+            bottomNav.addView(btn, p)
+        }
+        root.addView(bottomNav, LinearLayout.LayoutParams(-1, -2))
+
         showPage(chatPage)
         setContentView(root)
         updateKeyStatus()
         restoreChatLines()
     }
 
+    private fun showPage(page: LinearLayout) {
+        chatPage.visibility = if (page === chatPage) View.VISIBLE else View.GONE
+        studioPage.visibility = if (page === studioPage) View.VISIBLE else View.GONE
+        agendaPage.visibility = if (page === agendaPage) View.VISIBLE else View.GONE
+        accountPage.visibility = if (page === accountPage) View.VISIBLE else View.GONE
+
+        val pairs = listOf(
+            chatNav to (page === chatPage),
+            studioNav to (page === studioPage),
+            agendaNav to (page === agendaPage),
+            accountNav to (page === accountPage)
+        )
+        pairs.forEach { (btn, active) ->
+            btn.setTextColor(if (active) Color.WHITE else UiTheme.textSecondary)
+            btn.background = UiTheme.rounded(
+                this,
+                if (active) UiTheme.primary else Color.TRANSPARENT,
+                14
+            )
+        }
+    }
+
+    // =========================================================================
+    // Page 1: Chat
+    // =========================================================================
     private fun buildChatPage(): LinearLayout {
         val page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
-        val apiBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(10), dp(6), dp(10), dp(6)); background = rounded(panel, 16) }
-        keyStatus = label("", 12f, Color.rgb(91, 99, 113), false)
-        apiBar.addView(keyStatus, LinearLayout.LayoutParams(0, dp(38), 1f))
-        apiBar.addView(button("Chave") { showApiKeyDialog() }, LinearLayout.LayoutParams(dp(78), dp(38)))
-        val testParams = LinearLayout.LayoutParams(dp(86), dp(38)); testParams.leftMargin = dp(6)
-        apiBar.addView(accentButton("Testar") { testApiConnection() }, testParams)
-        page.addView(apiBar, LinearLayout.LayoutParams(-1, dp(52)))
-        chatScroll = ScrollView(this).apply { clipToPadding = false; isFillViewport = true }
-        chatLines = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(2), dp(14), dp(2), dp(14)) }
+
+        val apiBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(7), dp(8), dp(7))
+            background = UiTheme.rounded(this@MainActivity, UiTheme.surface, 16, UiTheme.border, 1)
+        }
+        keyStatus = UiTheme.label(this, "", 12f, UiTheme.textSecondary, true)
+        apiBar.addView(keyStatus, LinearLayout.LayoutParams(0, -2, 1f))
+        apiBar.addView(UiTheme.button(this, "Chave", UiTheme.surfaceNeutral, UiTheme.textPrimary, 10, UiTheme.border) {
+            showApiKeyDialog()
+        }, LinearLayout.LayoutParams(-2, dp(34)))
+        val testParams = LinearLayout.LayoutParams(-2, dp(34)).apply { leftMargin = dp(6) }
+        apiBar.addView(UiTheme.primaryButton(this, "Testar", 10) { testApiConnection() }, testParams)
+        page.addView(apiBar, LinearLayout.LayoutParams(-1, -2))
+
+        chatScroll = ScrollView(this).apply {
+            clipToPadding = false
+            isFillViewport = true
+        }
+        chatLines = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(2), dp(12), dp(2), dp(14))
+        }
         chatScroll.addView(chatLines)
         page.addView(chatScroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        val inputRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(8), dp(5), dp(5), dp(5)); background = rounded(panel, 24) }
-        messageField = EditText(this).apply {
-            hint = "Pergunte ao Gart"; minLines = 1; maxLines = 4; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-            setTextColor(Color.rgb(35, 41, 52)); setHintTextColor(Color.rgb(143, 150, 161)); background = null; setPadding(dp(8), dp(8), dp(8), dp(8))
-        }
-        inputRow.addView(button("＋") { chooseImage() }, LinearLayout.LayoutParams(dp(38), dp(42)))
-        inputRow.addView(messageField, LinearLayout.LayoutParams(0, -2, 1f))
-        inputRow.addView(button("🎙️") { startVoiceInput() }, LinearLayout.LayoutParams(dp(38), dp(42)))
-        voiceOutputButton = button("🔈") { toggleVoiceOutput() }
-        inputRow.addView(voiceOutputButton, LinearLayout.LayoutParams(dp(38), dp(42)))
-        inputRow.addView(accentButton("➤") { sendMessage() }, LinearLayout.LayoutParams(dp(42), dp(42)))
-        imageStatus = label("Imagem anexada · toque para remover", 12f, cyan, true).apply {
+
+        imageStatus = UiTheme.label(this, "Imagem anexada · toque para remover", 12f, UiTheme.primary, true).apply {
             visibility = View.GONE
+            background = UiTheme.rounded(this@MainActivity, UiTheme.surfaceMuted, 12, UiTheme.borderAccent, 1)
+            setPadding(dp(12), dp(6), dp(12), dp(6))
             setOnClickListener { selectedImageUri = null; visibility = View.GONE }
         }
-        val composeParams = LinearLayout.LayoutParams(-1, -2); composeParams.topMargin = dp(8)
-        page.addView(imageStatus, composeParams)
-        val inputParams = LinearLayout.LayoutParams(-1, -2); inputParams.topMargin = dp(5)
-        page.addView(inputRow, inputParams)
+        val imgParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) }
+        page.addView(imageStatus, imgParams)
+
+        val inputRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+            background = UiTheme.rounded(this@MainActivity, UiTheme.surface, 26, UiTheme.border, 1)
+        }
+        inputRow.addView(UiTheme.button(this, "＋", UiTheme.surfaceNeutral, UiTheme.textPrimary, 18, Color.TRANSPARENT) {
+            chooseImage()
+        }, LinearLayout.LayoutParams(dp(38), dp(38)))
+
+        messageField = EditText(this).apply {
+            hint = "Peça slides, PDF, lembrete ou pergunte…"
+            minLines = 1
+            maxLines = 4
+            textSize = 14.5f
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            setTextColor(UiTheme.textPrimary)
+            setHintTextColor(UiTheme.textHint)
+            background = null
+            setPadding(dp(8), dp(8), dp(6), dp(8))
+        }
+        inputRow.addView(messageField, LinearLayout.LayoutParams(0, -2, 1f))
+
+        inputRow.addView(UiTheme.button(this, "🎙", UiTheme.surfaceNeutral, UiTheme.textPrimary, 18, Color.TRANSPARENT) {
+            startVoiceInput()
+        }, LinearLayout.LayoutParams(dp(36), dp(38)))
+
+        voiceOutputButton = UiTheme.button(this, "🔈", UiTheme.surfaceNeutral, UiTheme.textPrimary, 18, Color.TRANSPARENT) {
+            toggleVoiceOutput()
+        }
+        val spkParams = LinearLayout.LayoutParams(dp(36), dp(38)).apply { leftMargin = dp(3) }
+        inputRow.addView(voiceOutputButton, spkParams)
+
+        val sendParams = LinearLayout.LayoutParams(dp(42), dp(40)).apply { leftMargin = dp(4) }
+        inputRow.addView(UiTheme.primaryButton(this, "➤", 20) { sendMessage() }, sendParams)
+
+        page.addView(inputRow, LinearLayout.LayoutParams(-1, -2))
         return page
     }
 
+    // =========================================================================
+    // Page 2: Estúdio de Documentos (Slides, PDF, Word, Planilha, HTML, MD, TXT)
+    // =========================================================================
+    private fun buildStudioPage(): LinearLayout {
+        val page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
+        val scroll = ScrollView(this).apply { clipToPadding = false }
+        val inner = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(4), 0, dp(16)) }
+
+        // Hero card
+        val hero = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = UiTheme.gradient(this@MainActivity, UiTheme.primary, UiTheme.accent, 20)
+            setPadding(dp(18), dp(16), dp(18), dp(16))
+        }
+        hero.addView(UiTheme.label(this, "Estúdio de Documentos", 20f, Color.WHITE, true))
+        hero.addView(UiTheme.label(
+            this,
+            "Gere apresentações, PDFs, documentos Word, planilhas e slides web direto no celular.",
+            12.5f, Color.rgb(224, 231, 255), false
+        ).apply { setPadding(0, dp(4), 0, 0) })
+        inner.addView(hero, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
+
+        // Format picker
+        inner.addView(UiTheme.label(this, "1. Escolha o formato", 13f, UiTheme.textPrimary, true).apply {
+            setPadding(dp(2), 0, 0, dp(8))
+        })
+
+        val formats = listOf(
+            Triple("pptx", "Slides PPTX", "PowerPoint 16:9"),
+            Triple("pdf", "Documento PDF", "A4 estilizado"),
+            Triple("docx", "Word DOCX", "Editável"),
+            Triple("csv", "Planilha CSV", "Excel / Sheets"),
+            Triple("html", "Slides Web", "Interativo"),
+            Triple("md", "Markdown", "Notas .md"),
+            Triple("txt", "Texto TXT", "Simples")
+        )
+        val hScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+        val chipsRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        formatButtons.clear()
+        formats.forEach { (key, title, _) ->
+            val btn = UiTheme.button(this, title, UiTheme.surface, UiTheme.textPrimary, 14, UiTheme.border) {
+                selectedFormat = key
+                updateStudioSelection()
+            }
+            formatButtons[key] = btn
+            chipsRow.addView(btn, LinearLayout.LayoutParams(-2, dp(42)).apply { rightMargin = dp(8) })
+        }
+        hScroll.addView(chipsRow)
+        inner.addView(hScroll, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
+
+        // Form card
+        val formCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = UiTheme.rounded(this@MainActivity, UiTheme.surface, 18, UiTheme.border, 1)
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+        }
+        formCard.addView(UiTheme.label(this, "2. Tema ou título", 13f, UiTheme.textPrimary, true).apply {
+            setPadding(0, 0, 0, dp(6))
+        })
+        val topicInput = UiTheme.inputField(this, "Ex.: Inteligência Artificial na Educação", true)
+        formCard.addView(topicInput, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+
+        formCard.addView(UiTheme.label(this, "3. Detalhes e instruções (opcional)", 13f, UiTheme.textPrimary, true).apply {
+            setPadding(0, 0, 0, dp(6))
+        })
+        val detailsInput = UiTheme.inputField(this, "Ex.: foco para ensino médio, tom objetivo, incluir exemplos…", false).apply {
+            minLines = 3
+            maxLines = 5
+            gravity = Gravity.TOP
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        }
+        formCard.addView(detailsInput, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+
+        formCard.addView(UiTheme.label(this, "Extensão", 13f, UiTheme.textPrimary, true).apply {
+            setPadding(0, 0, 0, dp(6))
+        })
+        val lenRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        lengthButtons.clear()
+        listOf("Curto", "Padrão", "Completo").forEach { len ->
+            val btn = UiTheme.button(this, len, UiTheme.surfaceNeutral, UiTheme.textSecondary, 12, UiTheme.border) {
+                selectedLength = len
+                updateStudioSelection()
+            }
+            lengthButtons[len] = btn
+            lenRow.addView(btn, LinearLayout.LayoutParams(0, dp(38), 1f).apply { rightMargin = if (len == "Completo") 0 else dp(6) })
+        }
+        formCard.addView(lenRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
+
+        studioStatus = UiTheme.label(this, "", 12f, UiTheme.primary, true).apply {
+            visibility = View.GONE
+            setPadding(0, 0, 0, dp(8))
+        }
+        formCard.addView(studioStatus)
+
+        formCard.addView(UiTheme.primaryButton(this, "Gerar arquivo com Gart", 14) {
+            val topic = topicInput.text.toString().trim()
+            if (topic.isBlank()) {
+                topicInput.error = "Informe um tema ou título"
+                return@primaryButton
+            }
+            generateStudioDocument(selectedFormat, topic, detailsInput.text.toString().trim(), selectedLength)
+        }, LinearLayout.LayoutParams(-1, dp(48)))
+
+        inner.addView(formCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(18) })
+
+        // Generated docs list
+        inner.addView(UiTheme.label(this, "Arquivos gerados (Downloads/GART)", 14f, UiTheme.textPrimary, true).apply {
+            setPadding(dp(2), 0, 0, dp(8))
+        })
+        docsListContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        inner.addView(docsListContainer, LinearLayout.LayoutParams(-1, -2))
+
+        scroll.addView(inner)
+        page.addView(scroll, LinearLayout.LayoutParams(-1, -1))
+        updateStudioSelection()
+        return page
+    }
+
+    private fun updateStudioSelection() {
+        formatButtons.forEach { (key, btn) ->
+            val active = key == selectedFormat
+            btn.setTextColor(if (active) Color.WHITE else UiTheme.textPrimary)
+            btn.background = UiTheme.rounded(
+                this,
+                if (active) UiTheme.primary else UiTheme.surface,
+                14,
+                if (active) UiTheme.primary else UiTheme.border,
+                1
+            )
+        }
+        lengthButtons.forEach { (key, btn) ->
+            val active = key == selectedLength
+            btn.setTextColor(if (active) UiTheme.primary else UiTheme.textSecondary)
+            btn.background = UiTheme.rounded(
+                this,
+                if (active) UiTheme.surfaceMuted else UiTheme.surfaceNeutral,
+                12,
+                if (active) UiTheme.borderAccent else UiTheme.border,
+                1
+            )
+        }
+    }
+
+    private fun generateStudioDocument(format: String, topic: String, details: String, length: String) {
+        if (apiKey.isBlank()) {
+            AlertDialog.Builder(this)
+                .setTitle("Chave Groq necessária")
+                .setMessage("Configure sua chave Groq na aba Chat antes de gerar arquivos com IA.")
+                .setPositiveButton("OK", null).show()
+            return
+        }
+        studioStatus.visibility = View.VISIBLE
+        studioStatus.setTextColor(UiTheme.primary)
+        studioStatus.text = "Gart está criando seu arquivo ${format.uppercase(Locale.ROOT)}…"
+        Thread {
+            try {
+                val content = requestDocumentContentFromGroq(format, topic, details, length)
+                val doc = DocumentGenerator.generateFromStructuredText(
+                    this, format, topic, "Gerado pelo Gart · $length", content
+                )
+                runOnUiThread {
+                    studioStatus.setTextColor(UiTheme.success)
+                    studioStatus.text = "Pronto! Salvo em ${doc.publicLocation}"
+                    refreshDocsList()
+                    showGeneratedDocDialog(doc)
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    studioStatus.setTextColor(UiTheme.danger)
+                    studioStatus.text = "Erro: ${e.message ?: "Não consegui gerar o arquivo."}"
+                }
+            }
+        }.start()
+    }
+
+    private fun requestDocumentContentFromGroq(format: String, topic: String, details: String, length: String): String {
+        val countHint = when (length) {
+            "Curto" -> "4 a 5"
+            "Completo" -> "9 a 12"
+            else -> "6 a 8"
+        }
+        val sys = when (format.lowercase(Locale.ROOT)) {
+            "pptx", "html", "slide", "slides" ->
+                "Responda APENAS com JSON válido (sem markdown, sem comentários): " +
+                    "{\"slides\":[{\"title\":\"Título curto\",\"bullets\":[\"Ponto 1\",\"Ponto 2\",\"Ponto 3\"]}]}. " +
+                    "Crie $countHint slides bem estruturados em português, claros e objetivos."
+            "csv", "xlsx", "planilha" ->
+                "Responda APENAS com JSON válido (sem markdown): " +
+                    "{\"headers\":[\"Coluna 1\",\"Coluna 2\",\"Coluna 3\"],\"rows\":[[\"val\",\"val\",\"val\"]]}. " +
+                    "Crie uma tabela completa, útil e bem organizada em português."
+            "pdf", "docx", "md" ->
+                "Responda APENAS com JSON válido (sem markdown): " +
+                    "{\"sections\":[{\"heading\":\"Título da seção\",\"body\":\"Parágrafo claro e bem escrito.\",\"bullets\":[\"Item opcional\"]}]}. " +
+                    "Crie $countHint seções bem escritas em português."
+            else ->
+                "Escreva um texto completo, bem organizado e sem markdown excessivo em português sobre o tema solicitado."
+        }
+        val userText = buildString {
+            append("Tema: ").append(topic)
+            if (details.isNotBlank()) append("\nInstruções extras: ").append(details)
+            append("\nExtensão desejada: ").append(length)
+        }
+        val msgs = JSONArray()
+            .put(JSONObject().put("role", "system").put("content", sys))
+            .put(JSONObject().put("role", "user").put("content", userText))
+        val body = JSONObject()
+            .put("model", "openai/gpt-oss-20b")
+            .put("messages", msgs)
+            .put("temperature", 0.4)
+        val raw = callGroqRaw(body)
+        return JSONObject(raw).getJSONArray("choices").getJSONObject(0).getJSONObject("message").optString("content").trim()
+    }
+
+    private fun refreshDocsList() {
+        if (!::docsListContainer.isInitialized) return
+        docsListContainer.removeAllViews()
+        val docs = DocumentGenerator.listDocs(this)
+        if (docs.isEmpty()) {
+            val empty = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                background = UiTheme.rounded(this@MainActivity, UiTheme.surface, 18, UiTheme.border, 1)
+                setPadding(dp(20), dp(24), dp(20), dp(24))
+            }
+            empty.addView(UiTheme.label(this, "Nenhum arquivo gerado ainda", 15f, UiTheme.textPrimary, true).apply {
+                gravity = Gravity.CENTER
+            })
+            empty.addView(UiTheme.label(this, "Escolha um formato acima ou peça no chat!", 12.5f, UiTheme.textMuted, false).apply {
+                gravity = Gravity.CENTER; setPadding(0, dp(4), 0, 0)
+            })
+            docsListContainer.addView(empty)
+            return
+        }
+        val df = SimpleDateFormat("dd/MM HH:mm", Locale("pt", "BR"))
+        docs.forEach { doc ->
+            docsListContainer.addView(
+                buildDocCard(doc, df.format(Date(doc.createdAt)), true),
+                LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) }
+            )
+        }
+    }
+
+    private fun buildDocCard(doc: GeneratedDoc, subtitleRight: String, allowDelete: Boolean): LinearLayout {
+        val (badgeBg, badgeFg) = DocumentGenerator.formatBadgeColors(doc.format)
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = UiTheme.rounded(this@MainActivity, UiTheme.surface, 16, UiTheme.border, 1)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+        }
+        val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        top.addView(UiTheme.badge(this, doc.format.uppercase(Locale.ROOT), badgeBg, badgeFg))
+        val meta = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), 0, 0, 0) }
+        meta.addView(UiTheme.label(this, doc.title, 14f, UiTheme.textPrimary, true))
+        meta.addView(UiTheme.label(this, "${DocumentGenerator.formatSize(doc.sizeBytes)} · $subtitleRight", 11.5f, UiTheme.textMuted, false))
+        top.addView(meta, LinearLayout.LayoutParams(0, -2, 1f))
+        card.addView(top)
+
+        val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(10), 0, 0) }
+        actions.addView(UiTheme.primaryButton(this, "Abrir", 10) {
+            if (!DocumentGenerator.openDoc(this, doc)) {
+                Toast.makeText(this, "Nenhum app encontrado para abrir .${doc.format}. Tente compartilhar.", Toast.LENGTH_LONG).show()
+            }
+        }, LinearLayout.LayoutParams(0, dp(36), 1f).apply { rightMargin = dp(6) })
+        actions.addView(UiTheme.button(this, "Compartilhar", UiTheme.surfaceMuted, UiTheme.primary, 10, UiTheme.borderAccent) {
+            DocumentGenerator.shareDoc(this, doc)
+        }, LinearLayout.LayoutParams(0, dp(36), 1f).apply { rightMargin = if (allowDelete) dp(6) else 0 })
+        if (allowDelete) {
+            actions.addView(UiTheme.button(this, "Apagar", UiTheme.dangerBg, UiTheme.danger, 10, Color.TRANSPARENT) {
+                DocumentGenerator.deleteDoc(this, doc.id)
+                refreshDocsList()
+            }, LinearLayout.LayoutParams(-2, dp(36)))
+        }
+        card.addView(actions)
+        return card
+    }
+
+    private fun showGeneratedDocDialog(doc: GeneratedDoc) {
+        AlertDialog.Builder(this)
+            .setTitle("Arquivo criado!")
+            .setMessage("${doc.fileName}\nTamanho: ${DocumentGenerator.formatSize(doc.sizeBytes)}\nLocal: ${doc.publicLocation}")
+            .setPositiveButton("Abrir") { _, _ -> DocumentGenerator.openDoc(this, doc) }
+            .setNeutralButton("Compartilhar") { _, _ -> DocumentGenerator.shareDoc(this, doc) }
+            .setNegativeButton("Fechar", null)
+            .show()
+    }
+
+    // =========================================================================
+    // Page 3: Agenda
+    // =========================================================================
     private fun buildAgendaPage(): LinearLayout {
         val page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
-        val heading = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(4), dp(8), dp(4), dp(12)) }
-        heading.addView(label("Sua agenda", 22f, Color.rgb(36, 43, 56), true))
-        heading.addView(label("Salvos neste aparelho; com sincronização ativa, também na sua conta Gart.", 13f, Color.rgb(115, 123, 137), false).apply { setPadding(0, dp(3), 0, 0) })
-        page.addView(heading)
+
+        val hero = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = UiTheme.rounded(this@MainActivity, UiTheme.surface, 20, UiTheme.border, 1)
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+        }
+        hero.addView(UiTheme.label(this, "Sua agenda", 21f, UiTheme.textPrimary, true))
+        agendaSummary = UiTheme.label(this, "Carregando lembretes…", 13f, UiTheme.textMuted, false).apply {
+            setPadding(0, dp(4), 0, dp(12))
+        }
+        hero.addView(agendaSummary)
         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        actions.addView(accentButton("＋ Novo lembrete") { chooseDate() }, LinearLayout.LayoutParams(0, dp(46), 1f))
-        val alarmParams = LinearLayout.LayoutParams(dp(104), dp(46)); alarmParams.leftMargin = dp(8)
-        actions.addView(button("Alertas") { explainExactAlarms() }, alarmParams)
-        page.addView(actions)
+        actions.addView(UiTheme.primaryButton(this, "＋ Novo lembrete", 12) { chooseDate() }, LinearLayout.LayoutParams(0, dp(42), 1f))
+        val alarmParams = LinearLayout.LayoutParams(-2, dp(42)).apply { leftMargin = dp(8) }
+        actions.addView(UiTheme.button(this, "Alertas exatos", UiTheme.surfaceMuted, UiTheme.primary, 12, UiTheme.borderAccent) {
+            explainExactAlarms()
+        }, alarmParams)
+        hero.addView(actions)
+        page.addView(hero, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+
         val scroll = ScrollView(this).apply { clipToPadding = false }
-        agendaRows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(8), 0, 0) }
+        agendaRows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         scroll.addView(agendaRows)
         page.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         return page
     }
 
-    private fun buildGooglePage(): LinearLayout {
+    // =========================================================================
+    // Page 4: Conta (Google OAuth + Firebase Sync + Gmail Draft)
+    // =========================================================================
+    private fun buildAccountPage(): LinearLayout {
         val page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
-        page.addView(label("Google", 23f, Color.rgb(36, 43, 56), true).apply { setPadding(dp(4), dp(12), 0, dp(4)) })
-        page.addView(label("Prepare um e-mail e escolha a conta no Gmail. O Gart não lê sua caixa de entrada.", 14f, Color.rgb(105, 113, 128), false).apply { setPadding(dp(4), 0, dp(4), dp(14)) })
-        val recipient = EditText(this).apply { hint = "Para (e-mail)"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS; setSingleLine(true) }
-        val subject = EditText(this).apply { hint = "Assunto"; setSingleLine(true) }
-        val request = EditText(this).apply { hint = "O que você quer dizer no e-mail?"; minLines = 2; maxLines = 3; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES }
-        val body = EditText(this).apply { hint = "Escreva sua mensagem"; minLines = 7; gravity = Gravity.TOP; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES }
-        listOf(recipient, subject, request, body).forEach { field ->
-            field.setTextColor(Color.rgb(35, 41, 52)); field.setHintTextColor(Color.rgb(143, 150, 161)); field.background = rounded(panel, 16); field.setPadding(dp(14), dp(12), dp(14), dp(12))
-            val params = LinearLayout.LayoutParams(-1, if (field === body) 0 else -2, if (field === body) 1f else 0f); params.bottomMargin = dp(8); page.addView(field, params)
+        val scroll = ScrollView(this).apply { clipToPadding = false }
+        val inner = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(4), 0, dp(16)) }
+
+        // Card 1: Google OAuth & Firebase Account
+        val accountCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = UiTheme.rounded(this@MainActivity, UiTheme.surface, 20, UiTheme.border, 1)
+            setPadding(dp(16), dp(16), dp(16), dp(16))
         }
-        page.addView(button("Rascunhar com Gart") {
+        accountCard.addView(UiTheme.label(this, "Conta Google & Firebase", 18f, UiTheme.textPrimary, true))
+        accountCard.addView(UiTheme.label(
+            this,
+            "Escolha sua conta Google via OAuth e vincule ao Firebase (gart-afa3e) para sincronizar chat e agenda.",
+            12.5f, UiTheme.textMuted, false
+        ).apply { setPadding(0, dp(4), 0, dp(12)) })
+
+        accountCardBody = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        accountCard.addView(accountCardBody)
+        inner.addView(accountCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
+
+        // Card 2: Gmail Composer
+        val mailCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = UiTheme.rounded(this@MainActivity, UiTheme.surface, 20, UiTheme.border, 1)
+            setPadding(dp(16), dp(16), dp(16), dp(16))
+        }
+        mailCard.addView(UiTheme.label(this, "Rascunhar e-mail (Gmail)", 17f, UiTheme.textPrimary, true))
+        mailCard.addView(UiTheme.label(
+            this,
+            "O Gart prepara o texto e abre o Gmail para você escolher a conta e confirmar o envio.",
+            12.5f, UiTheme.textMuted, false
+        ).apply { setPadding(0, dp(3), 0, dp(12)) })
+
+        val recipient = UiTheme.inputField(this, "Para (e-mail)", true).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+        }
+        val subject = UiTheme.inputField(this, "Assunto", true)
+        val request = UiTheme.inputField(this, "O que você quer dizer no e-mail?", false).apply {
+            minLines = 2; maxLines = 3; gravity = Gravity.TOP
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        }
+        val body = UiTheme.inputField(this, "Corpo do e-mail", false).apply {
+            minLines = 5; gravity = Gravity.TOP
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        }
+        listOf(recipient, subject, request, body).forEach { field ->
+            mailCard.addView(field, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        }
+        val mailBtns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        mailBtns.addView(UiTheme.button(this, "Rascunhar com Gart", UiTheme.surfaceMuted, UiTheme.primary, 12, UiTheme.borderAccent) {
             val idea = request.text.toString().trim()
-            if (idea.isBlank()) { request.error = "Descreva o que você quer comunicar"; return@button }
-            val subjectHint = subject.text.toString().trim()
+            if (idea.isBlank()) { request.error = "Descreva o que quer comunicar"; return@button }
             val progress = AlertDialog.Builder(this).setMessage("Gart está escrevendo o rascunho…").setCancelable(false).create()
             progress.show()
             Thread {
-                val draft = try { generateEmailDraft(idea, subjectHint) } catch (e: Exception) { "ERRO: ${e.message ?: "Não consegui criar o rascunho."}" }
+                val draft = try { generateEmailDraft(idea, subject.text.toString().trim()) }
+                catch (e: Exception) { "ERRO: ${e.message ?: "Não consegui criar o rascunho."}" }
                 runOnUiThread {
                     progress.dismiss()
-                    if (draft.startsWith("ERRO: ")) AlertDialog.Builder(this).setMessage(draft.removePrefix("ERRO: ")).setPositiveButton("OK", null).show()
-                    else body.setText(draft)
+                    if (draft.startsWith("ERRO: ")) {
+                        AlertDialog.Builder(this).setMessage(draft.removePrefix("ERRO: ")).setPositiveButton("OK", null).show()
+                    } else body.setText(draft)
                 }
             }.start()
-        }, LinearLayout.LayoutParams(-1, dp(44)))
-        val draftSpace = View(this); page.addView(draftSpace, LinearLayout.LayoutParams(1, dp(8)))
-        page.addView(accentButton("Abrir no Gmail") {
+        }, LinearLayout.LayoutParams(0, dp(42), 1f).apply { rightMargin = dp(6) })
+        mailBtns.addView(UiTheme.primaryButton(this, "Abrir no Gmail", 12) {
             val address = recipient.text.toString().trim()
             val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:"))
                 .putExtra(Intent.EXTRA_EMAIL, if (address.isBlank()) emptyArray<String>() else arrayOf(address))
                 .putExtra(Intent.EXTRA_SUBJECT, subject.text.toString())
                 .putExtra(Intent.EXTRA_TEXT, body.text.toString())
             try { startActivity(Intent.createChooser(intent, "Escolha o app e a conta de e-mail")) }
-            catch (_: Exception) { AlertDialog.Builder(this).setMessage("Não encontrei um app de e-mail. Instale ou configure o Gmail e tente novamente.").setPositiveButton("OK", null).show() }
-        }, LinearLayout.LayoutParams(-1, dp(48)))
+            catch (_: Exception) {
+                AlertDialog.Builder(this).setMessage("Não encontrei um app de e-mail instalado.").setPositiveButton("OK", null).show()
+            }
+        }, LinearLayout.LayoutParams(0, dp(42), 1f))
+        mailCard.addView(mailBtns)
+        inner.addView(mailCard)
+
+        scroll.addView(inner)
+        page.addView(scroll, LinearLayout.LayoutParams(-1, -1))
         return page
     }
 
-    private fun generateEmailDraft(idea: String, subjectHint: String): String {
-        if (apiKey.isBlank()) throw IllegalStateException("Configure sua chave Groq no Chat antes de pedir um rascunho.")
-        val messages = JSONArray()
-            .put(JSONObject().put("role", "system").put("content", "Escreva apenas o corpo de um e-mail em português, natural e adequado ao contexto. Não invente fatos, nomes ou compromissos. Não inclua assunto, destinatário, comentários nem aspas. O usuário revisará o texto antes de enviar."))
-            .put(JSONObject().put("role", "user").put("content", "Assunto informado (se houver): $subjectHint\nPedido: $idea"))
-        val body = JSONObject().put("model", "openai/gpt-oss-20b").put("messages", messages).put("temperature", 0.4)
+    private fun refreshAccountUi() {
+        val configured = CloudSync.isConfigured(this)
+        val user: FirebaseUser? = if (configured) FirebaseAuth.getInstance().currentUser else null
+
+        if (::accountPill.isInitialized) {
+            if (user != null) {
+                val labelText = user.displayName?.split(" ")?.firstOrNull()?.takeIf { it.isNotBlank() }
+                    ?: user.email?.substringBefore("@")?.take(10)
+                    ?: "Conta"
+                accountPill.text = "● $labelText"
+                accountPill.setTextColor(UiTheme.success)
+                accountPill.background = UiTheme.rounded(this, UiTheme.successBg, 20, Color.rgb(167, 243, 208), 1)
+            } else {
+                accountPill.text = "Google / Conta"
+                accountPill.setTextColor(UiTheme.primary)
+                accountPill.background = UiTheme.rounded(this, UiTheme.surfaceMuted, 20, UiTheme.borderAccent, 1)
+            }
+        }
+
+        if (!::accountCardBody.isInitialized) return
+        accountCardBody.removeAllViews()
+
+        if (!configured) {
+            val warn = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = UiTheme.rounded(this@MainActivity, UiTheme.warningBg, 14, Color.rgb(253, 230, 138), 1)
+                setPadding(dp(12), dp(12), dp(12), dp(12))
+            }
+            warn.addView(UiTheme.label(this, "Configuração Firebase pendente", 13.5f, UiTheme.warning, true))
+            warn.addView(UiTheme.label(
+                this,
+                "Para ativar o login Google e a sincronização na nuvem, adicione app/google-services.json do projeto gart-afa3e e habilite o provedor Google no Firebase Console.",
+                12f, UiTheme.textSecondary, false
+            ).apply { setPadding(0, dp(4), 0, 0) })
+            accountCardBody.addView(warn, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+            accountCardBody.addView(UiTheme.button(this, "Configurar Web Client ID (OAuth)", UiTheme.surfaceNeutral, UiTheme.textPrimary, 12, UiTheme.border) {
+                showOAuthConfigDialog()
+            }, LinearLayout.LayoutParams(-1, dp(42)))
+            return
+        }
+
+        if (user == null) {
+            accountCardBody.addView(UiTheme.primaryButton(this, "G  Entrar com Google (escolher conta)", 14) {
+                startGoogleAuth(linkToCurrent = false, switchAccount = false)
+            }, LinearLayout.LayoutParams(-1, dp(48)).apply { bottomMargin = dp(8) })
+
+            accountCardBody.addView(UiTheme.button(this, "Entrar ou criar conta com e-mail", UiTheme.surfaceMuted, UiTheme.primary, 14, UiTheme.borderAccent) {
+                showEmailAuthDialog()
+            }, LinearLayout.LayoutParams(-1, dp(44)).apply { bottomMargin = dp(8) })
+
+            accountCardBody.addView(UiTheme.button(this, "Configurar Web Client ID (OAuth)", UiTheme.surfaceNeutral, UiTheme.textSecondary, 12, UiTheme.border) {
+                showOAuthConfigDialog()
+            }, LinearLayout.LayoutParams(-1, dp(38)))
+            return
+        }
+
+        // Signed-in state
+        val hasGoogle = GoogleFirebaseAuth.hasGoogleLinked(user)
+        val providers = GoogleFirebaseAuth.providerNames(user)
+        val optedIn = getSharedPreferences("gart_cloud", MODE_PRIVATE).getBoolean("sync_${user.uid}", false)
+
+        val profileRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = UiTheme.rounded(this@MainActivity, UiTheme.surfaceNeutral, 14, UiTheme.border, 1)
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+        }
+        val initial = (user.displayName?.firstOrNull() ?: user.email?.firstOrNull() ?: 'G').uppercaseChar().toString()
+        val avatar = TextView(this).apply {
+            text = initial
+            textSize = 18f
+            setTextColor(Color.WHITE)
+            setTypeface(typeface, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = UiTheme.gradient(this@MainActivity, UiTheme.primary, UiTheme.accent, 22)
+        }
+        profileRow.addView(avatar, LinearLayout.LayoutParams(dp(44), dp(44)))
+
+        val info = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, 0, 0) }
+        info.addView(UiTheme.label(this, user.displayName?.takeIf { it.isNotBlank() } ?: "Conta Gart", 15f, UiTheme.textPrimary, true))
+        info.addView(UiTheme.label(this, user.email.orEmpty(), 12.5f, UiTheme.textSecondary, false))
+        info.addView(UiTheme.label(this, "UID: ${user.uid.take(10)}…", 10.5f, UiTheme.textMuted, false))
+        profileRow.addView(info, LinearLayout.LayoutParams(0, -2, 1f))
+        accountCardBody.addView(profileRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+
+        // Badges row
+        val badges = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        providers.forEach { p ->
+            badges.addView(
+                UiTheme.badge(this, p, UiTheme.surfaceMuted, UiTheme.primary),
+                LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(6) }
+            )
+        }
+        badges.addView(
+            UiTheme.badge(
+                this,
+                if (optedIn) "Sync ativa" else "Sync pausada",
+                if (optedIn) UiTheme.successBg else UiTheme.warningBg,
+                if (optedIn) UiTheme.success else UiTheme.warning
+            )
+        )
+        accountCardBody.addView(badges, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+
+        if (!hasGoogle) {
+            accountCardBody.addView(UiTheme.primaryButton(this, "G  Vincular conta Google ao Firebase", 12) {
+                startGoogleAuth(linkToCurrent = true, switchAccount = false)
+            }, LinearLayout.LayoutParams(-1, dp(44)).apply { bottomMargin = dp(8) })
+        } else {
+            val gRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            gRow.addView(UiTheme.button(this, "Trocar conta Google", UiTheme.surfaceMuted, UiTheme.primary, 12, UiTheme.borderAccent) {
+                startGoogleAuth(linkToCurrent = false, switchAccount = true)
+            }, LinearLayout.LayoutParams(0, dp(42), 1f).apply { rightMargin = dp(6) })
+            gRow.addView(UiTheme.button(this, "Desvincular", UiTheme.dangerBg, UiTheme.danger, 12, Color.TRANSPARENT) {
+                GoogleFirebaseAuth.unlinkGoogle(
+                    onSuccess = {
+                        Toast.makeText(this, "Conta Google desvinculada.", Toast.LENGTH_SHORT).show()
+                        refreshAccountUi()
+                    },
+                    onError = { msg ->
+                        AlertDialog.Builder(this).setMessage(msg).setPositiveButton("OK", null).show()
+                    }
+                )
+            }, LinearLayout.LayoutParams(-2, dp(42)))
+            accountCardBody.addView(gRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        }
+
+        val actionRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        actionRow.addView(UiTheme.button(
+            this,
+            if (optedIn) "Pausar sync" else "Ativar sync",
+            if (optedIn) UiTheme.surfaceNeutral else UiTheme.successBg,
+            if (optedIn) UiTheme.textPrimary else UiTheme.success,
+            12,
+            UiTheme.border
+        ) {
+            if (optedIn) {
+                getSharedPreferences("gart_cloud", MODE_PRIVATE).edit().putBoolean("sync_${user.uid}", false).apply()
+                CloudSync.stop()
+                Toast.makeText(this, "Sincronização pausada.", Toast.LENGTH_SHORT).show()
+                refreshAccountUi()
+            } else {
+                confirmCloudSync(user.uid)
+            }
+        }, LinearLayout.LayoutParams(0, dp(40), 1f).apply { rightMargin = dp(6) })
+        actionRow.addView(UiTheme.button(this, "Sair da conta", UiTheme.dangerBg, UiTheme.danger, 12, Color.TRANSPARENT) {
+            CloudSync.stop()
+            FirebaseAuth.getInstance().signOut()
+            Toast.makeText(this, "Você saiu. Os dados locais continuam salvos.", Toast.LENGTH_SHORT).show()
+            refreshAccountUi()
+        }, LinearLayout.LayoutParams(0, dp(40), 1f))
+        accountCardBody.addView(actionRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+    }
+
+    private fun startGoogleAuth(linkToCurrent: Boolean, switchAccount: Boolean) {
+        val onOk: (FirebaseUser, Boolean) -> Unit = { user, linked ->
+            val msg = if (linked) "Conta Google vinculada com sucesso a ${user.email.orEmpty()}!"
+            else "Conectado como ${user.displayName ?: user.email.orEmpty()}"
+            Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+            refreshAccountUi()
+            if (!getSharedPreferences("gart_cloud", MODE_PRIVATE).getBoolean("sync_${user.uid}", false)) {
+                confirmCloudSync(user.uid)
+            } else {
+                startCloudSync()
+            }
+        }
+        val onErr: (String) -> Unit = { message ->
+            AlertDialog.Builder(this).setTitle("Conta Google").setMessage(message).setPositiveButton("OK", null).show()
+            refreshAccountUi()
+        }
+        if (switchAccount) GoogleFirebaseAuth.switchGoogleAccount(this, onOk, onErr)
+        else GoogleFirebaseAuth.launchGoogleAccountPicker(this, linkToCurrent, onOk, onErr)
+    }
+
+    private fun showOAuthConfigDialog() {
+        val current = GoogleFirebaseAuth.resolveWebClientId(this)
+        val field = UiTheme.inputField(this, "Ex.: 123456789-abc.apps.googleusercontent.com", true).apply {
+            setText(current)
+        }
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(10), dp(20), 0)
+            addView(field)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Web Client ID (Google OAuth)")
+            .setMessage("Opcional quando já está no google-services.json. Encontre em Firebase Console → Authentication → Sign-in method → Google → Configuração SDK da Web.")
+            .setView(wrap)
+            .setNegativeButton("Cancelar", null)
+            .setPositiveButton("Salvar") { _, _ ->
+                GoogleFirebaseAuth.saveCustomWebClientId(this, field.text.toString())
+                Toast.makeText(this, "Configuração OAuth salva localmente.", Toast.LENGTH_SHORT).show()
+            }
+            .show()
+    }
+
+    private fun showEmailAuthDialog() {
+        val auth = FirebaseAuth.getInstance()
+        val email = UiTheme.inputField(this, "E-mail", true).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+        }
+        val password = UiTheme.inputField(this, "Senha (mínimo 6 caracteres)", true).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        val fields = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(10), dp(20), 0)
+            addView(email, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+            addView(password)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Entrar ou criar conta Gart")
+            .setMessage("Depois de entrar, você pode vincular sua conta Google a este mesmo UID Firebase.")
+            .setView(fields)
+            .setNegativeButton("Cancelar", null)
+            .setNeutralButton("Criar conta", null)
+            .setPositiveButton("Entrar", null)
+            .create().also { dialog ->
+                dialog.setOnShowListener {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        authenticateCloud(auth, email.text.toString(), password.text.toString(), false, dialog)
+                    }
+                    dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                        authenticateCloud(auth, email.text.toString(), password.text.toString(), true, dialog)
+                    }
+                }
+                dialog.show()
+            }
+    }
+
+    private fun authenticateCloud(auth: FirebaseAuth, email: String, password: String, create: Boolean, dialog: AlertDialog) {
+        val address = email.trim()
+        if (address.isBlank() || password.length < 6) {
+            AlertDialog.Builder(this).setMessage("Informe um e-mail válido e senha com pelo menos 6 caracteres.").setPositiveButton("OK", null).show()
+            return
+        }
+        val task = if (create) auth.createUserWithEmailAndPassword(address, password) else auth.signInWithEmailAndPassword(address, password)
+        task.addOnSuccessListener { result ->
+            dialog.dismiss()
+            refreshAccountUi()
+            val uid = result.user?.uid ?: return@addOnSuccessListener
+            confirmCloudSync(uid)
+        }.addOnFailureListener { error ->
+            AlertDialog.Builder(this).setMessage("Não consegui ${if (create) "criar a conta" else "entrar"}: ${error.localizedMessage ?: "verifique os dados."}")
+                .setPositiveButton("OK", null).show()
+        }
+    }
+
+    private fun confirmCloudSync(uid: String) {
+        AlertDialog.Builder(this)
+            .setTitle("Ativar sincronização?")
+            .setMessage("O Gart vai enviar seu histórico de chat e eventos da agenda para o Firestore do projeto gart-afa3e. A chave Groq permanece somente local.")
+            .setNegativeButton("Agora não", null)
+            .setPositiveButton("Ativar e sincronizar") { _, _ ->
+                getSharedPreferences("gart_cloud", MODE_PRIVATE).edit().putBoolean("sync_$uid", true).apply()
+                startCloudSync()
+                refreshAccountUi()
+            }.show()
+    }
+
+    private fun startSyncIfAllowed() {
+        val user = if (CloudSync.isConfigured(this)) FirebaseAuth.getInstance().currentUser else null
+        if (user != null && getSharedPreferences("gart_cloud", MODE_PRIVATE).getBoolean("sync_${user.uid}", false)) startCloudSync()
+    }
+
+    private fun startCloudSync() {
+        CloudSync.start(this, { history ->
+            messages = JSONArray().put(JSONObject().put("role", "system").put("content", systemPrompt))
+            for (i in 0 until history.length()) messages.put(history.optJSONObject(i))
+            val stored = JSONArray()
+            for (i in 1 until messages.length()) stored.put(messages.optJSONObject(i))
+            SecureStore.write(this, "chat_history", stored.toString())
+            if (::chatLines.isInitialized) {
+                chatLines.removeAllViews()
+                restoreChatLines()
+            }
+        }, {
+            if (::agendaRows.isInitialized) refreshAgenda()
+        })
+    }
+
+    // =========================================================================
+    // Groq API & Chat Tool Calling (Reminders + Document Generation)
+    // =========================================================================
+    private fun callGroqRaw(body: JSONObject): String {
         val connection = (URL("https://api.groq.com/openai/v1/chat/completions").openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"; connectTimeout = 20000; readTimeout = 60000; doOutput = true
             setRequestProperty("Authorization", "Bearer $apiKey")
@@ -227,19 +1014,165 @@ class MainActivity : Activity() {
         val stream = if (code in 200..299) connection.inputStream else connection.errorStream
         val raw = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
         if (code !in 200..299) throw IllegalStateException(explainApiError(code, raw))
-        return JSONObject(raw).getJSONArray("choices").getJSONObject(0).getJSONObject("message").optString("content").trim().ifBlank { throw IllegalStateException("A Groq retornou um rascunho vazio.") }
+        return raw
     }
 
-    private lateinit var agendaRows: LinearLayout
+    private fun generateEmailDraft(idea: String, subjectHint: String): String {
+        if (apiKey.isBlank()) throw IllegalStateException("Configure sua chave Groq no Chat antes de pedir um rascunho.")
+        val messages = JSONArray()
+            .put(JSONObject().put("role", "system").put("content", "Escreva apenas o corpo de um e-mail em português, natural e adequado ao contexto. Não invente fatos, nomes ou compromissos. Não inclua assunto, destinatário, comentários nem aspas."))
+            .put(JSONObject().put("role", "user").put("content", "Assunto informado (se houver): $subjectHint\nPedido: $idea"))
+        val body = JSONObject().put("model", "openai/gpt-oss-20b").put("messages", messages).put("temperature", 0.4)
+        val raw = callGroqRaw(body)
+        return JSONObject(raw).getJSONArray("choices").getJSONObject(0).getJSONObject("message").optString("content").trim()
+            .ifBlank { throw IllegalStateException("A Groq retornou um rascunho vazio.") }
+    }
 
-    private fun showPage(page: LinearLayout) {
-        chatPage.visibility = if (page === chatPage) View.VISIBLE else View.GONE
-        agendaPage.visibility = if (page === agendaPage) View.VISIBLE else View.GONE
-        googlePage.visibility = if (page === googlePage) View.VISIBLE else View.GONE
-        chatNav.isSelected = page === chatPage
-        agendaNav.isSelected = page === agendaPage
-        googleNav.isSelected = page === googlePage
-        listOf(chatNav, agendaNav, googleNav).forEach { it.setTextColor(if (it.isSelected) Color.WHITE else Color.rgb(61, 69, 83)); it.background = rounded(if (it.isSelected) cyan else Color.rgb(238, 240, 245), 14) }
+    private fun sendMessage() {
+        if (sending) { addChatLine("Gart", "Aguarde a resposta anterior terminar."); return }
+        val prompt = messageField.text.toString().trim()
+        val imageToSend = selectedImageUri
+        if (apiKey.isBlank()) { addChatLine("Aviso", "Informe e salve sua chave Groq acima."); return }
+        if (!apiKey.startsWith("gsk_")) {
+            addChatLine("Gart", "A chave salva não parece ser da Groq. Toque em ‘Chave’ e use uma chave gsk_ criada em console.groq.com.")
+            return
+        }
+        if (prompt.isBlank() && imageToSend == null) return
+        val userText = prompt.ifBlank { "Descreva esta imagem." }
+        addChatLine("Você", if (imageToSend == null) userText else "$userText\n[Imagem anexada]")
+        messageField.text.clear()
+        selectedImageUri = null
+        imageStatus.visibility = View.GONE
+        appendChatMessage("user", if (imageToSend == null) userText else "$userText\n[Imagem anexada]")
+        val requestMessages = JSONArray().put(JSONObject().put("role", "system").put("content", promptWithAgenda(prompt)))
+        for (i in 1 until messages.length()) messages.optJSONObject(i)?.let { requestMessages.put(apiMessage(it)) }
+        sending = true
+        Thread {
+            var result = ""
+            val generatedDocs = mutableListOf<GeneratedDoc>()
+            try {
+                val workingMessages = JSONArray(requestMessages.toString())
+                val imageDataUrl = imageToSend?.let { encodeImageAsDataUrl(it) }
+                if (imageDataUrl != null) {
+                    val userMessage = workingMessages.optJSONObject(workingMessages.length() - 1)
+                    userMessage.put("content", JSONArray()
+                        .put(JSONObject().put("type", "text").put("text", userText))
+                        .put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", imageDataUrl))))
+                }
+                var completed = false
+                var actionConfirmation = ""
+                repeat(3) {
+                    if (completed) return@repeat
+                    val assistantMessage = groqChat(workingMessages, shouldSearchWeb(prompt) && imageDataUrl == null, imageDataUrl != null)
+                    val calls = assistantMessage.optJSONArray("tool_calls")
+                    if (calls == null || calls.length() == 0) {
+                        result = assistantMessage.optString("content", "").ifBlank { actionConfirmation.ifBlank { "Pronto." } }
+                        completed = true
+                    } else {
+                        workingMessages.put(apiMessage(assistantMessage))
+                        for (i in 0 until calls.length()) {
+                            val call = calls.optJSONObject(i) ?: continue
+                            val callId = call.optString("id")
+                            val function = call.optJSONObject("function") ?: JSONObject()
+                            val args = try { JSONObject(function.optString("arguments", "{}")) } catch (_: Exception) { JSONObject() }
+                            val toolResult = when (function.optString("name")) {
+                                "create_reminder" -> {
+                                    val created = createReminderFromTool(args)
+                                    if (created.first) actionConfirmation = created.second
+                                    JSONObject().put("ok", created.first).put("message", created.second).toString()
+                                }
+                                "create_document" -> {
+                                    val created = createDocumentFromTool(args)
+                                    if (created.second != null) {
+                                        generatedDocs.add(created.second!!)
+                                        actionConfirmation = created.first
+                                    }
+                                    JSONObject().put("ok", created.second != null).put("message", created.first).toString()
+                                }
+                                else -> JSONObject().put("ok", false).put("message", "Ação não disponível.").toString()
+                            }
+                            workingMessages.put(JSONObject().put("role", "tool").put("tool_call_id", callId).put("content", toolResult))
+                        }
+                    }
+                }
+                if (!completed && actionConfirmation.isBlank()) {
+                    result = "Não consegui concluir essa ação. Tente dizer os detalhes."
+                } else if (!completed) {
+                    result = actionConfirmation
+                }
+                appendChatMessage("assistant", result)
+            } catch (e: Exception) {
+                result = e.message ?: "Falha de conexão. Confira a internet e tente novamente."
+            }
+            saveMessages()
+            runOnUiThread {
+                sending = false
+                addChatLine("Gart", result)
+                generatedDocs.forEach { doc ->
+                    chatLines.addView(
+                        buildDocCard(doc, "Criado agora", false),
+                        LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) }
+                    )
+                    chatScroll.post { chatScroll.fullScroll(View.FOCUS_DOWN) }
+                }
+                speakResponse(result)
+            }
+        }.start()
+    }
+
+    private fun groqChat(requestMessages: JSONArray, searchWeb: Boolean, hasImage: Boolean): JSONObject {
+        val reminderTool = JSONObject()
+            .put("type", "function")
+            .put("function", JSONObject()
+                .put("name", "create_reminder")
+                .put("description", "Cria um lembrete na agenda local do GART. Exige título, data e horário.")
+                .put("parameters", JSONObject()
+                    .put("type", "object")
+                    .put("properties", JSONObject()
+                        .put("title", JSONObject().put("type", "string").put("description", "Nome curto do lembrete"))
+                        .put("date", JSONObject().put("type", "string").put("description", "Data local AAAA-MM-DD"))
+                        .put("time", JSONObject().put("type", "string").put("description", "Horário local HH:mm")))
+                    .put("required", JSONArray().put("title").put("date").put("time"))))
+
+        val documentTool = JSONObject()
+            .put("type", "function")
+            .put("function", JSONObject()
+                .put("name", "create_document")
+                .put("description", "Gera um arquivo real salvo no aparelho (pptx slides, pdf, docx Word, csv planilha, html apresentação interativa, md markdown ou txt texto).")
+                .put("parameters", JSONObject()
+                    .put("type", "object")
+                    .put("properties", JSONObject()
+                        .put("format", JSONObject().put("type", "string").put("enum", JSONArray(listOf("pptx", "pdf", "docx", "csv", "html", "md", "txt"))))
+                        .put("title", JSONObject().put("type", "string").put("description", "Título do documento/apresentação"))
+                        .put("content", JSONObject().put("type", "string").put("description", "Conteúdo estruturado. Para pptx/html use JSON {\"slides\":[{\"title\":\"...\",\"bullets\":[\"...\"]}]}. Para pdf/docx/md use JSON {\"sections\":[{\"heading\":\"...\",\"body\":\"...\",\"bullets\":[\"...\"]}]}. Para csv use JSON {\"headers\":[...],\"rows\":[[...]]}.")))
+                    .put("required", JSONArray().put("format").put("title").put("content"))))
+
+        val tools = JSONArray().put(reminderTool).put(documentTool)
+        if (searchWeb) tools.put(JSONObject().put("type", "browser_search"))
+        val body = JSONObject()
+            .put("model", if (hasImage) "qwen/qwen3.8-27b" else "openai/gpt-oss-20b")
+            .put("messages", requestMessages)
+            .put("tools", tools)
+            .put("tool_choice", "auto")
+            .put("temperature", 0.4)
+        val raw = callGroqRaw(body)
+        return JSONObject(raw).getJSONArray("choices").getJSONObject(0).getJSONObject("message")
+    }
+
+    private fun createDocumentFromTool(args: JSONObject): Pair<String, GeneratedDoc?> {
+        val format = args.optString("format").trim().ifBlank { "pdf" }
+        val title = args.optString("title").trim().ifBlank { "Documento Gart" }
+        val content = args.optString("content").trim()
+        if (content.isBlank()) return "Conteúdo vazio para gerar o arquivo." to null
+        return try {
+            val doc = DocumentGenerator.generateFromStructuredText(
+                this, format, title, "Gerado pelo Gart", content
+            )
+            runOnUiThread { if (::docsListContainer.isInitialized && studioPage.visibility == View.VISIBLE) refreshDocsList() }
+            "Arquivo '${doc.fileName}' criado em ${doc.publicLocation}." to doc
+        } catch (e: Exception) {
+            "Erro ao gerar o arquivo: ${e.localizedMessage ?: "tente novamente."}" to null
+        }
     }
 
     private fun chooseImage() {
@@ -266,7 +1199,7 @@ class MainActivity : Activity() {
         voiceOutputEnabled = !voiceOutputEnabled
         voiceOutputButton.text = if (voiceOutputEnabled) "🔊" else "🔈"
         if (!voiceOutputEnabled) textToSpeech?.stop()
-        else addChatLine("Gart", "Leitura em voz alta ativada.")
+        else Toast.makeText(this, "Leitura em voz alta ativada", Toast.LENGTH_SHORT).show()
     }
 
     private fun speakResponse(text: String) {
@@ -275,6 +1208,7 @@ class MainActivity : Activity() {
         }
     }
 
+    @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (resultCode != RESULT_OK) return
@@ -306,7 +1240,12 @@ class MainActivity : Activity() {
         val longest = maxOf(bitmap.width, bitmap.height)
         if (longest > 1600) {
             val scale = 1600f / longest
-            val resized = Bitmap.createScaledBitmap(bitmap, (bitmap.width * scale).toInt().coerceAtLeast(1), (bitmap.height * scale).toInt().coerceAtLeast(1), true)
+            val resized = Bitmap.createScaledBitmap(
+                bitmap,
+                (bitmap.width * scale).toInt().coerceAtLeast(1),
+                (bitmap.height * scale).toInt().coerceAtLeast(1),
+                true
+            )
             if (resized !== bitmap) bitmap.recycle()
             bitmap = resized
         }
@@ -331,213 +1270,33 @@ class MainActivity : Activity() {
         return clean
     }
 
-    private fun sendMessage() {
-        if (sending) { addChatLine("Gart", "Aguarde a resposta anterior terminar."); return }
-        val prompt = messageField.text.toString().trim()
-        val imageToSend = selectedImageUri
-        if (apiKey.isBlank()) { addChatLine("Aviso", "Informe e salve sua chave Groq acima."); return }
-        if (!apiKey.startsWith("gsk_")) { addChatLine("Chave da Groq", "A chave salva não parece ser da Groq. Toque em ‘Trocar chave’ e use uma chave gsk_ criada em console.groq.com."); return }
-        if (prompt.isBlank() && imageToSend == null) return
-        val userText = prompt.ifBlank { "Descreva esta imagem." }
-        addChatLine("Você", if (imageToSend == null) userText else "$userText\n[Imagem anexada]")
-        messageField.text.clear()
-        selectedImageUri = null
-        imageStatus.visibility = View.GONE
-        appendChatMessage("user", if (imageToSend == null) userText else "$userText\n[Imagem anexada]")
-        val requestMessages = JSONArray().put(JSONObject().put("role", "system").put("content", promptWithAgenda(prompt)))
-        for (i in 1 until messages.length()) messages.optJSONObject(i)?.let { requestMessages.put(apiMessage(it)) }
-        sending = true
-        Thread {
-            var result: String
-            try {
-                val workingMessages = JSONArray(requestMessages.toString())
-                val imageDataUrl = imageToSend?.let { encodeImageAsDataUrl(it) }
-                if (imageDataUrl != null) {
-                    val userMessage = workingMessages.optJSONObject(workingMessages.length() - 1)
-                    userMessage.put("content", JSONArray()
-                        .put(JSONObject().put("type", "text").put("text", userText))
-                        .put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", imageDataUrl))))
-                }
-                var completed = false
-                var actionConfirmation = ""
-                result = ""
-                repeat(3) {
-                    if (completed) return@repeat
-                    val assistantMessage = groqChat(workingMessages, shouldSearchWeb(prompt) && imageDataUrl == null, imageDataUrl != null)
-                    val calls = assistantMessage.optJSONArray("tool_calls")
-                    if (calls == null || calls.length() == 0) {
-                        result = assistantMessage.optString("content", "").ifBlank { actionConfirmation.ifBlank { "Pronto." } }
-                        completed = true
-                    } else {
-                        workingMessages.put(apiMessage(assistantMessage))
-                        for (i in 0 until calls.length()) {
-                            val call = calls.optJSONObject(i) ?: continue
-                            val callId = call.optString("id")
-                            val function = call.optJSONObject("function") ?: JSONObject()
-                            val toolResult = when (function.optString("name")) {
-                                "create_reminder" -> {
-                                    val args = try { JSONObject(function.optString("arguments", "{}")) } catch (_: Exception) { JSONObject() }
-                                    val created = createReminderFromTool(args)
-                                    if (created.first) actionConfirmation = created.second
-                                    JSONObject().put("ok", created.first).put("message", created.second).toString()
-                                }
-                                else -> JSONObject().put("ok", false).put("message", "Ação não disponível.").toString()
-                            }
-                            workingMessages.put(JSONObject().put("role", "tool").put("tool_call_id", callId).put("content", toolResult))
-                        }
-                    }
-                }
-                if (!completed && actionConfirmation.isBlank()) result = "Não consegui concluir essa ação. Tente dizer o título, a data e o horário do lembrete."
-                else if (!completed) result = actionConfirmation
-                appendChatMessage("assistant", result)
-            } catch (e: Exception) {
-                result = e.message ?: "Falha de conexão. Confira a internet e tente novamente."
-            }
-            saveMessages()
-            runOnUiThread { sending = false; addChatLine("Gart", result); speakResponse(result) }
-        }.start()
-    }
-
-    private fun groqChat(requestMessages: JSONArray, searchWeb: Boolean, hasImage: Boolean): JSONObject {
-        val reminderTool = JSONObject()
-            .put("type", "function")
-            .put("function", JSONObject()
-                .put("name", "create_reminder")
-                .put("description", "Cria um lembrete na agenda local do GART. Use somente quando o usuário pedir para criar/agendar um evento e informar título, data e horário.")
-                .put("parameters", JSONObject()
-                    .put("type", "object")
-                    .put("properties", JSONObject()
-                        .put("title", JSONObject().put("type", "string").put("description", "Nome curto do lembrete"))
-                        .put("date", JSONObject().put("type", "string").put("description", "Data local no formato AAAA-MM-DD"))
-                        .put("time", JSONObject().put("type", "string").put("description", "Horário local no formato HH:mm")))
-                    .put("required", JSONArray().put("title").put("date").put("time"))))
-        val tools = JSONArray().put(reminderTool)
-        if (searchWeb) tools.put(JSONObject().put("type", "browser_search"))
-        val body = JSONObject()
-            .put("model", if (hasImage) "qwen/qwen3.8-27b" else "openai/gpt-oss-20b")
-            .put("messages", requestMessages)
-            .put("tools", tools)
-            .put("tool_choice", "auto")
-            .put("temperature", 0.4)
-        val connection = (URL("https://api.groq.com/openai/v1/chat/completions").openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"; connectTimeout = 20000; readTimeout = 60000; doOutput = true
-            setRequestProperty("Authorization", "Bearer $apiKey")
-            setRequestProperty("Content-Type", "application/json; charset=utf-8")
-        }
-        connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
-        val code = connection.responseCode
-        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-        val raw = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-        if (code !in 200..299) throw IllegalStateException(explainApiError(code, raw))
-        return JSONObject(raw).getJSONArray("choices").getJSONObject(0).getJSONObject("message")
-    }
-
     private fun shouldSearchWeb(text: String): Boolean {
         val q = text.lowercase(Locale.ROOT)
-        return listOf("pesquise", "pesquisa", "pesquisar", "pesquise na internet", "pesquise na web", "preço", "precos", "preços", "comparar preço", "comparar preços", "compare preços", "mais barato", "cotação", "notícia", "noticias", "notícias", "hoje", "agora", "atualizado", "tempo real").any { q.contains(it) }
+        return listOf(
+            "pesquise", "pesquisa", "pesquisar", "preço", "precos", "preços",
+            "comparar preço", "mais barato", "cotação", "notícia", "noticias", "notícias",
+            "hoje", "agora", "atualizado", "tempo real"
+        ).any { q.contains(it) }
     }
 
     private fun showPreferencesDialog() {
-        val field = EditText(this).apply { hint = "Como prefere ser chamado? (opcional)"; setSingleLine(true); setText(SecureStore.read(this@MainActivity, "local_profile_name").orEmpty()) }
-        AlertDialog.Builder(this).setTitle("Preferências do Gart")
-            .setMessage("Esse nome fica salvo somente neste aparelho e ajuda a personalizar as respostas.\n\nA sincronização opcional usa sua conta Gart e envia histórico e agenda ao Firestore.")
-            .setView(field).setNegativeButton("Cancelar", null)
-            .setPositiveButton("Salvar") { _, _ -> SecureStore.write(this, "local_profile_name", field.text.toString().trim().take(40)) }
-            .setNeutralButton("Conta e sincronização") { _, _ -> showCloudAccountDialog() }
-            .show()
-    }
-
-    private fun showCloudAccountDialog() {
-        if (!CloudSync.isConfigured(this)) {
-            AlertDialog.Builder(this).setTitle("Configuração Firebase pendente")
-                .setMessage("Este APK ainda não inclui a configuração deste projeto Firebase. O histórico e a agenda continuam salvos somente neste aparelho.")
-                .setPositiveButton("OK", null).show()
-            return
+        val field = UiTheme.inputField(this, "Como prefere ser chamado? (opcional)", true).apply {
+            setText(SecureStore.read(this@MainActivity, "local_profile_name").orEmpty())
         }
-        val auth = FirebaseAuth.getInstance()
-        val user = auth.currentUser
-        if (user != null) {
-            val optedIn = getSharedPreferences("gart_cloud", MODE_PRIVATE).getBoolean("sync_${user.uid}", false)
-            AlertDialog.Builder(this).setTitle("Conta Gart")
-                .setMessage("Conectado como ${user.email.orEmpty()}\nSincronização: ${if (optedIn) "ativada" else "desativada"}")
-                .setNeutralButton(if (optedIn) "Desativar sync" else "Ativar sync") { _, _ ->
-                    if (optedIn) {
-                        getSharedPreferences("gart_cloud", MODE_PRIVATE).edit().putBoolean("sync_${user.uid}", false).apply()
-                        CloudSync.stop()
-                        AlertDialog.Builder(this).setMessage("A sincronização foi desativada. Os dados que já foram enviados permanecem na sua conta Firebase.").setPositiveButton("OK", null).show()
-                    } else confirmCloudSync(user.uid)
-                }
-                .setNegativeButton("Sair da conta") { _, _ ->
-                    CloudSync.stop()
-                    auth.signOut()
-                    AlertDialog.Builder(this).setMessage("Você saiu. Os dados locais continuam neste aparelho.").setPositiveButton("OK", null).show()
-                }
-                .setPositiveButton("Fechar", null).show()
-            return
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(10), dp(20), 0)
+            addView(field)
         }
-        val email = EditText(this).apply { hint = "E-mail"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS; setSingleLine(true) }
-        val password = EditText(this).apply { hint = "Senha (mínimo de 6 caracteres)"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD; setSingleLine(true) }
-        val fields = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0); addView(email); addView(password) }
-        AlertDialog.Builder(this).setTitle("Entrar ou criar conta Gart")
-            .setMessage("Esta conta é separada do Google e serve para sincronizar histórico e agenda entre aparelhos. A chave Groq não é enviada.")
-            .setView(fields)
+        AlertDialog.Builder(this)
+            .setTitle("Preferências do Gart")
+            .setMessage("Esse nome fica salvo somente neste aparelho para personalizar as respostas.")
+            .setView(wrap)
             .setNegativeButton("Cancelar", null)
-            .setNeutralButton("Criar conta", null)
-            .setPositiveButton("Entrar", null)
-            .create().also { dialog ->
-                dialog.setOnShowListener {
-                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { authenticateCloud(auth, email.text.toString(), password.text.toString(), false) }
-                    dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { authenticateCloud(auth, email.text.toString(), password.text.toString(), true) }
-                }
-                dialog.show()
-            }
-    }
-
-    private fun authenticateCloud(auth: FirebaseAuth, email: String, password: String, create: Boolean) {
-        val address = email.trim()
-        if (address.isBlank() || password.length < 6) {
-            AlertDialog.Builder(this).setMessage("Informe um e-mail válido e uma senha com pelo menos 6 caracteres.").setPositiveButton("OK", null).show()
-            return
-        }
-        val task = if (create) auth.createUserWithEmailAndPassword(address, password) else auth.signInWithEmailAndPassword(address, password)
-        task.addOnSuccessListener { result ->
-            val uid = result.user?.uid ?: return@addOnSuccessListener
-            confirmCloudSync(uid)
-        }.addOnFailureListener { error ->
-            AlertDialog.Builder(this).setMessage("Não consegui ${if (create) "criar a conta" else "entrar"}: ${error.localizedMessage ?: "verifique os dados e tente novamente."}")
-                .setPositiveButton("OK", null).show()
-        }
-    }
-
-    private fun confirmCloudSync(uid: String) {
-        AlertDialog.Builder(this).setTitle("Ativar sincronização?")
-            .setMessage("O Gart vai enviar seu histórico de chat e eventos da agenda para o Firestore deste projeto, para sincronizar seus aparelhos. A chave Groq fica somente local. Você pode desativar a sincronização depois.")
-            .setNegativeButton("Agora não", null)
-            .setPositiveButton("Ativar e sincronizar") { _, _ ->
-                getSharedPreferences("gart_cloud", MODE_PRIVATE).edit().putBoolean("sync_$uid", true).apply()
-                startCloudSync()
+            .setNeutralButton("Conta Google") { _, _ -> showPage(accountPage); refreshAccountUi() }
+            .setPositiveButton("Salvar") { _, _ ->
+                SecureStore.write(this, "local_profile_name", field.text.toString().trim().take(40))
             }.show()
-    }
-
-    private fun startSyncIfAllowed() {
-        val user = if (CloudSync.isConfigured(this)) FirebaseAuth.getInstance().currentUser else null
-        if (user != null && getSharedPreferences("gart_cloud", MODE_PRIVATE).getBoolean("sync_${user.uid}", false)) startCloudSync()
-    }
-
-    private fun startCloudSync() {
-        CloudSync.start(this, { history ->
-            messages = JSONArray().put(JSONObject().put("role", "system").put("content", systemPrompt))
-            for (i in 0 until history.length()) messages.put(history.optJSONObject(i))
-            val stored = JSONArray()
-            for (i in 1 until messages.length()) stored.put(messages.optJSONObject(i))
-            SecureStore.write(this, "chat_history", stored.toString())
-            if (::chatLines.isInitialized) {
-                chatLines.removeAllViews()
-                restoreChatLines()
-            }
-        }, {
-            if (::agendaRows.isInitialized) refreshAgenda()
-        })
     }
 
     override fun onDestroy() {
@@ -551,13 +1310,19 @@ class MainActivity : Activity() {
         val title = args.optString("title").trim().take(100)
         val date = args.optString("date").trim()
         val time = args.optString("time").trim()
-        if (title.isBlank() || date.isBlank() || time.isBlank()) return false to "Faltou título, data ou horário. Pergunte ao usuário antes de tentar novamente."
+        if (title.isBlank() || date.isBlank() || time.isBlank()) {
+            return false to "Faltou título, data ou horário. Pergunte ao usuário antes de tentar novamente."
+        }
         val parser = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).apply { isLenient = false; timeZone = TimeZone.getDefault() }
         val dateText = "$date $time"
         val position = ParsePosition(0)
         val parsed = parser.parse(dateText, position)
-        if (parsed == null || position.index != dateText.length) return false to "Data ou horário inválido. Peça ao usuário para confirmar."
-        if (parsed.time <= System.currentTimeMillis()) return false to "Esse horário já passou. Peça uma data e horário futuros."
+        if (parsed == null || position.index != dateText.length) {
+            return false to "Data ou horário inválido. Peça ao usuário para confirmar."
+        }
+        if (parsed.time <= System.currentTimeMillis()) {
+            return false to "Esse horário já passou. Peça uma data e horário futuros."
+        }
         val event = JSONObject().put("id", UUID.randomUUID().toString()).put("title", title).put("time", parsed.time)
         AgendaStore.add(this, event)
         runOnUiThread { if (agendaPage.visibility == View.VISIBLE) refreshAgenda() }
@@ -566,30 +1331,37 @@ class MainActivity : Activity() {
     }
 
     private fun showApiKeyDialog() {
-        val field = EditText(this).apply {
-            hint = if (apiKey.isBlank()) "Cole sua chave pessoal da Groq" else "Cole uma nova chave para trocar"
+        val field = UiTheme.inputField(
+            this,
+            if (apiKey.isBlank()) "Cole sua chave gsk_ da Groq" else "Cole uma nova chave para trocar",
+            true
+        ).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            setSingleLine(true); setTextColor(Color.WHITE); setHintTextColor(Color.LTGRAY); background = rounded(panel, 12)
-            setPadding(dp(12), dp(8), dp(12), dp(8))
         }
-        AlertDialog.Builder(this).setTitle("Conexão com Groq")
-            .setMessage(if (apiKey.isBlank()) "Sua chave fica cifrada neste aparelho." else "A chave atual fica cifrada neste aparelho. Cole outra só se quiser substituí-la.")
-            .setView(field)
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(10), dp(20), 0)
+            addView(field)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Conexão com Groq")
+            .setMessage(if (apiKey.isBlank()) "Sua chave fica cifrada com Android Keystore neste aparelho." else "A chave atual está cifrada neste aparelho. Cole outra só se quiser substituí-la.")
+            .setView(wrap)
             .setNegativeButton("Fechar", null)
-            .setNeutralButton("Testar chave salva") { _, _ -> testApiConnection() }
-            .setPositiveButton("Salvar chave") { _, _ -> saveApiKey(field.text.toString()) }
+            .setNeutralButton("Testar salva") { _, _ -> testApiConnection() }
+            .setPositiveButton("Salvar") { _, _ -> saveApiKey(field.text.toString()) }
             .show()
     }
 
     private fun saveApiKey(value: String) {
         val candidate = value.trim()
         if (candidate.isBlank()) {
-            addChatLine("Aviso", "Cole sua chave Groq antes de salvar.")
+            Toast.makeText(this, "Cole sua chave Groq antes de salvar.", Toast.LENGTH_SHORT).show()
             return
         }
         if (!candidate.startsWith("gsk_")) {
             AlertDialog.Builder(this).setTitle("Confira a chave")
-                .setMessage("Este app usa uma chave da Groq, que normalmente começa com gsk_. Chaves do Grok/xAI não funcionam aqui. Crie uma chave em console.groq.com e cole-a aqui.")
+                .setMessage("Este app usa uma chave da Groq (começa com gsk_). Crie uma em console.groq.com e cole aqui.")
                 .setPositiveButton("Entendi", null).show()
             return
         }
@@ -597,14 +1369,20 @@ class MainActivity : Activity() {
             SecureStore.write(this, "groq_api_key", candidate)
             apiKey = candidate
             updateKeyStatus()
-            addChatLine("Gart", "Chave salva com proteção do Android.")
+            Toast.makeText(this, "Chave salva com segurança.", Toast.LENGTH_SHORT).show()
         } catch (_: Exception) {
-            addChatLine("Erro", "Não consegui guardar a chave com segurança neste aparelho.")
+            Toast.makeText(this, "Não consegui salvar a chave com segurança.", Toast.LENGTH_SHORT).show()
         }
     }
 
     private fun updateKeyStatus() {
-        keyStatus.text = if (apiKey.isBlank()) "Groq não configurada" else "Groq • chave protegida neste aparelho"
+        if (apiKey.isBlank()) {
+            keyStatus.text = "● Groq não configurada"
+            keyStatus.setTextColor(UiTheme.warning)
+        } else {
+            keyStatus.text = "● Groq protegida · GPT-OSS 20B"
+            keyStatus.setTextColor(UiTheme.success)
+        }
     }
 
     private fun loadMessages(): JSONArray {
@@ -660,28 +1438,81 @@ class MainActivity : Activity() {
 
     private fun addChatLine(who: String, text: String) {
         val mine = who == "Você"
-        val bubble = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(15), dp(12), dp(15), dp(12)); background = rounded(if (mine) Color.rgb(232, 235, 255) else Color.TRANSPARENT, 18) }
-        bubble.addView(label(if (mine) "Você" else "Gart", 11f, if (mine) Color.rgb(75, 81, 115) else Color.rgb(110, 117, 129), true))
-        bubble.addView(label(text, 15f, Color.rgb(37, 43, 54), false).apply { setPadding(0, dp(4), 0, 0) })
-        val params = LinearLayout.LayoutParams(if (mine) (resources.displayMetrics.widthPixels * 0.82f).toInt() else -1, -2)
-        params.gravity = if (mine) Gravity.END else Gravity.START; params.bottomMargin = dp(12)
+        val bubble = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            background = UiTheme.bubbleShape(
+                this@MainActivity,
+                if (mine) UiTheme.primary else UiTheme.surface,
+                mine,
+                if (mine) Color.TRANSPARENT else UiTheme.border
+            )
+        }
+        val topRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        topRow.addView(
+            UiTheme.label(this, if (mine) "Você" else "Gart", 11f, if (mine) Color.rgb(199, 210, 254) else UiTheme.primary, true),
+            LinearLayout.LayoutParams(0, -2, 1f)
+        )
+        if (!mine) {
+            val copy = UiTheme.label(this, "Copiar", 10.5f, UiTheme.textMuted, true).apply {
+                setPadding(dp(8), dp(2), dp(4), dp(2))
+                setOnClickListener {
+                    val clip = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                    clip.setPrimaryClip(ClipData.newPlainText("Gart", text))
+                    Toast.makeText(this@MainActivity, "Resposta copiada", Toast.LENGTH_SHORT).show()
+                }
+            }
+            topRow.addView(copy)
+        }
+        bubble.addView(topRow)
+        bubble.addView(UiTheme.label(this, text, 14.5f, if (mine) Color.WHITE else UiTheme.textPrimary, false).apply {
+            setPadding(0, dp(4), 0, 0)
+            setTextIsSelectable(true)
+        })
+
+        val params = LinearLayout.LayoutParams(
+            if (mine) (resources.displayMetrics.widthPixels * 0.80f).toInt() else (resources.displayMetrics.widthPixels * 0.90f).toInt(),
+            -2
+        ).apply {
+            gravity = if (mine) Gravity.END else Gravity.START
+            bottomMargin = dp(10)
+        }
         chatLines.addView(bubble, params)
         chatScroll.post { chatScroll.fullScroll(View.FOCUS_DOWN) }
     }
 
     private fun addWelcomeSuggestions() {
-        val welcome = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(dp(10), dp(36), dp(10), dp(18)) }
-        welcome.addView(label("Olá! Eu sou o Gart", 25f, Color.rgb(40, 45, 58), true).apply { gravity = Gravity.CENTER })
-        welcome.addView(label("No que posso ajudar?", 16f, Color.rgb(119, 126, 139), false).apply { gravity = Gravity.CENTER; setPadding(0, dp(5), 0, dp(20)) })
-        chatLines.addView(welcome, LinearLayout.LayoutParams(-1, -2))
-        val suggestions = listOf("Me ajude a estudar", "O que tenho na agenda?", "Me dê ideias para um projeto")
-        suggestions.forEach { suggestion ->
-            val card = label(suggestion, 14f, Color.rgb(54, 62, 77), false).apply {
-                setPadding(dp(16), dp(13), dp(16), dp(13)); background = rounded(panel, 16)
-                setOnClickListener { messageField.setText(suggestion); messageField.requestFocus() }
+        val welcome = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            background = UiTheme.gradient(this@MainActivity, UiTheme.primary, UiTheme.accent, 22)
+            setPadding(dp(20), dp(24), dp(20), dp(24))
+        }
+        welcome.addView(UiTheme.label(this, "Olá! Eu sou o Gart", 22f, Color.WHITE, true).apply { gravity = Gravity.CENTER })
+        welcome.addView(UiTheme.label(
+            this,
+            "Peça slides, PDFs, documentos Word, planilhas, lembretes ou tire dúvidas.",
+            13f, Color.rgb(224, 231, 255), false
+        ).apply { gravity = Gravity.CENTER; setPadding(0, dp(6), 0, 0) })
+        chatLines.addView(welcome, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14); topMargin = dp(8) })
+
+        val suggestions = listOf(
+            "Crie slides sobre Energia Renovável" to "PPTX",
+            "Gere um PDF com um resumo de Inteligência Artificial" to "PDF",
+            "Faça uma planilha CSV de controle de gastos mensais" to "CSV",
+            "O que tenho na agenda?" to "AGENDA"
+        )
+        suggestions.forEach { (prompt, tag) ->
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = UiTheme.rounded(this@MainActivity, UiTheme.surface, 16, UiTheme.border, 1)
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                setOnClickListener { messageField.setText(prompt); messageField.requestFocus() }
             }
-            val params = LinearLayout.LayoutParams(-1, -2); params.bottomMargin = dp(9); params.leftMargin = dp(10); params.rightMargin = dp(10)
-            chatLines.addView(card, params)
+            card.addView(UiTheme.label(this, prompt, 13.5f, UiTheme.textPrimary, false), LinearLayout.LayoutParams(0, -2, 1f))
+            card.addView(UiTheme.badge(this, tag, UiTheme.surfaceMuted, UiTheme.primary))
+            chatLines.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
         }
     }
 
@@ -692,25 +1523,27 @@ class MainActivity : Activity() {
         val now = System.currentTimeMillis()
         val localDate = SimpleDateFormat("EEEE, yyyy-MM-dd HH:mm", Locale("pt", "BR")).format(Date(now))
         val profile = SecureStore.read(this, "local_profile_name").orEmpty().trim()
-        val personalization = if (profile.isBlank()) "" else "\nO usuário prefere ser chamado de $profile. Use isso com naturalidade, sem repetir em toda resposta."
-        val webInstruction = if (shouldSearchWeb(userPrompt)) "\nUse a ferramenta Browser Search nesta resposta para conferir dados atuais. Em comparação de preços, informe loja, versão exata do produto, preço, frete quando disponível, horário da consulta e links das fontes. Se não encontrar preço verificável, diga isso claramente." else ""
-        val basePrompt = "$systemPrompt$personalization$webInstruction\nData e hora atuais do aparelho: $localDate (${TimeZone.getDefault().id}). Para datas relativas como amanhã, use a data local do aparelho."
+        val personalization = if (profile.isBlank()) "" else "\nO usuário prefere ser chamado de $profile."
+        val webInstruction = if (shouldSearchWeb(userPrompt)) "\nUse Browser Search para conferir dados atuais com fontes e data da consulta." else ""
+        val basePrompt = "$systemPrompt$personalization$webInstruction\nData e hora atuais: $localDate (${TimeZone.getDefault().id})."
         if (!asksAboutAgenda) return basePrompt
         val formatter = SimpleDateFormat("EEE, dd/MM 'às' HH:mm", Locale("pt", "BR"))
         val events = AgendaStore.all(this)
         val upcoming = (0 until events.length()).mapNotNull { events.optJSONObject(it) }
             .filter { it.optLong("time") >= now }.sortedBy { it.optLong("time") }.take(20)
-        val agenda = if (upcoming.isEmpty()) "A agenda local está vazia." else upcoming.joinToString("\n") { "• ${formatter.format(Date(it.optLong("time")))} — ${it.optString("title")}" }
+        val agenda = if (upcoming.isEmpty()) "A agenda local está vazia." else upcoming.joinToString("\n") {
+            "• ${formatter.format(Date(it.optLong("time")))} — ${it.optString("title")}"
+        }
         return "$basePrompt\n\nAgenda local do usuário:\n$agenda"
     }
 
     private fun explainApiError(code: Int, raw: String): String {
         val detail = try { JSONObject(raw).optJSONObject("error")?.optString("message").orEmpty() } catch (_: Exception) { "" }
         return when (code) {
-            401 -> "A Groq recusou a chave (401). Confira se ela foi copiada inteira, sem espaços, e se está ativa no projeto correto. ${detail.take(220)} Se continuar, gere outra em console.groq.com e toque em ‘Trocar chave’."
-            403 -> "A Groq bloqueou esta solicitação (403). Confira o acesso da chave/modelo na sua conta Groq. ${detail.take(180)}"
-            429 -> "O limite gratuito da Groq foi atingido por enquanto (429). Aguarde e tente novamente. ${detail.take(140)}"
-            else -> "A Groq respondeu com erro $code. ${detail.take(220)}"
+            401 -> "A Groq recusou a chave (401). Confira se ela está correta em console.groq.com. ${detail.take(180)}"
+            403 -> "A Groq bloqueou esta solicitação (403). ${detail.take(180)}"
+            429 -> "O limite gratuito da Groq foi atingido por enquanto (429). Aguarde e tente novamente."
+            else -> "Erro Groq ($code). ${detail.take(200)}"
         }
     }
 
@@ -720,6 +1553,7 @@ class MainActivity : Activity() {
             return
         }
         keyStatus.text = "Verificando chave da Groq…"
+        keyStatus.setTextColor(UiTheme.sky)
         Thread {
             val message = try {
                 val connection = (URL("https://api.groq.com/openai/v1/models").openConnection() as HttpURLConnection).apply {
@@ -732,11 +1566,11 @@ class MainActivity : Activity() {
                 if (code == 200) {
                     val data = JSONObject(raw).optJSONArray("data") ?: JSONArray()
                     val modelAvailable = (0 until data.length()).any { data.optJSONObject(it)?.optString("id") == "openai/gpt-oss-20b" }
-                    if (modelAvailable) "Conexão confirmada: a chave foi aceita e o modelo openai/gpt-oss-20b aparece disponível." 
-                    else "A chave foi aceita, mas o modelo openai/gpt-oss-20b não apareceu na lista da sua conta. Confira os modelos disponíveis no Groq Console."
+                    if (modelAvailable) "Conexão confirmada! Chave aceita e modelo openai/gpt-oss-20b disponível."
+                    else "Chave aceita, mas o modelo openai/gpt-oss-20b não apareceu na conta."
                 } else explainApiError(code, raw)
             } catch (e: Exception) {
-                "Não consegui alcançar api.groq.com. Confira a conexão e tente de novo. ${e.message.orEmpty()}"
+                "Não consegui alcançar api.groq.com. Confira a internet. ${e.message.orEmpty()}"
             }
             runOnUiThread {
                 updateKeyStatus()
@@ -753,14 +1587,19 @@ class MainActivity : Activity() {
     }
 
     private fun askTitle(year: Int, month: Int, day: Int, hour: Int, minute: Int) {
-        val titleInput = EditText(this).apply { hint = "Ex.: estudar, reunião, tarefa"; setSingleLine(true) }
-        AlertDialog.Builder(this).setTitle("Novo lembrete").setView(titleInput)
+        val titleInput = UiTheme.inputField(this, "Ex.: estudar, reunião, tarefa", true)
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(10), dp(20), 0)
+            addView(titleInput)
+        }
+        AlertDialog.Builder(this).setTitle("Novo lembrete").setView(wrap)
             .setNegativeButton("Cancelar", null)
             .setPositiveButton("Salvar") { _, _ ->
                 val title = titleInput.text.toString().trim().ifBlank { "Lembrete do Gart" }
                 val whenEvent = Calendar.getInstance().apply { set(year, month, day, hour, minute, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
                 if (whenEvent <= System.currentTimeMillis()) {
-                    AlertDialog.Builder(this).setMessage("Escolha um horário futuro para o lembrete.").setPositiveButton("OK", null).show()
+                    AlertDialog.Builder(this).setMessage("Escolha um horário futuro.").setPositiveButton("OK", null).show()
                     return@setPositiveButton
                 }
                 val item = JSONObject().put("id", UUID.randomUUID().toString()).put("title", title).put("time", whenEvent)
@@ -773,23 +1612,52 @@ class MainActivity : Activity() {
         agendaRows.removeAllViews()
         val items = AgendaStore.all(this)
         val sorted = (0 until items.length()).mapNotNull { items.optJSONObject(it) }.sortedBy { it.optLong("time") }
+        val now = System.currentTimeMillis()
+        val upcomingCount = sorted.count { it.optLong("time") >= now }
+        agendaSummary.text = if (sorted.isEmpty()) "Nenhum lembrete agendado"
+        else "$upcomingCount futuro(s) · ${sorted.size} no total"
+
         if (sorted.isEmpty()) {
-            val empty = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(dp(20), dp(26), dp(20), dp(26)); background = rounded(panel, 18) }
-            empty.addView(label("Sua agenda está vazia", 17f, Color.rgb(45, 52, 66), true).apply { gravity = Gravity.CENTER })
-            empty.addView(label("Crie um lembrete aqui ou peça ao Gart pelo chat.", 13f, Color.rgb(115, 123, 137), false).apply { gravity = Gravity.CENTER; setPadding(0, dp(5), 0, 0) })
+            val empty = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+                setPadding(dp(20), dp(26), dp(20), dp(26))
+                background = UiTheme.rounded(this@MainActivity, UiTheme.surface, 18, UiTheme.border, 1)
+            }
+            empty.addView(UiTheme.label(this, "Sua agenda está vazia", 16f, UiTheme.textPrimary, true).apply { gravity = Gravity.CENTER })
+            empty.addView(UiTheme.label(this, "Crie um lembrete acima ou peça pelo chat.", 13f, UiTheme.textMuted, false).apply {
+                gravity = Gravity.CENTER; setPadding(0, dp(4), 0, 0)
+            })
             agendaRows.addView(empty)
             return
         }
-        val format = SimpleDateFormat("dd/MM/yyyy  HH:mm", Locale.getDefault())
+        val dayFmt = SimpleDateFormat("dd", Locale("pt", "BR"))
+        val monFmt = SimpleDateFormat("MMM", Locale("pt", "BR"))
+        val timeFmt = SimpleDateFormat("HH:mm · yyyy", Locale("pt", "BR"))
         sorted.forEach { event ->
-            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(14), dp(12), dp(10), dp(12)); background = rounded(panel, 18) }
-            val details = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-            details.addView(label(event.optString("title"), 16f, Color.rgb(38, 45, 58), true))
-            details.addView(label(format.format(Date(event.optLong("time"))), 13f, Color.rgb(112, 120, 134), false).apply { setPadding(0, dp(4), 0, 0) })
+            val ts = event.optLong("time")
+            val isPast = ts < now
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(12), dp(12), dp(12), dp(12))
+                background = UiTheme.rounded(this@MainActivity, UiTheme.surface, 16, UiTheme.border, 1)
+            }
+            val badge = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+                background = UiTheme.rounded(this@MainActivity, if (isPast) UiTheme.surfaceNeutral else UiTheme.surfaceMuted, 12)
+                setPadding(dp(10), dp(6), dp(10), dp(6))
+            }
+            badge.addView(UiTheme.label(this, dayFmt.format(Date(ts)), 16f, if (isPast) UiTheme.textMuted else UiTheme.primary, true).apply { gravity = Gravity.CENTER })
+            badge.addView(UiTheme.label(this, monFmt.format(Date(ts)).uppercase(Locale.ROOT), 10f, if (isPast) UiTheme.textMuted else UiTheme.primary, true).apply { gravity = Gravity.CENTER })
+            row.addView(badge, LinearLayout.LayoutParams(dp(50), -2))
+
+            val details = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, dp(8), 0) }
+            details.addView(UiTheme.label(this, event.optString("title"), 15f, if (isPast) UiTheme.textMuted else UiTheme.textPrimary, true))
+            details.addView(UiTheme.label(this, timeFmt.format(Date(ts)) + if (isPast) " (passado)" else "", 12f, UiTheme.textMuted, false).apply { setPadding(0, dp(2), 0, 0) })
             row.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
-            row.addView(button("Apagar") { AgendaStore.remove(this, event.optString("id")); refreshAgenda() }, LinearLayout.LayoutParams(dp(78), dp(40)))
-            val params = LinearLayout.LayoutParams(-1, -2); params.bottomMargin = dp(9)
-            agendaRows.addView(row, params)
+            row.addView(UiTheme.button(this, "Apagar", UiTheme.dangerBg, UiTheme.danger, 10, Color.TRANSPARENT) {
+                AgendaStore.remove(this, event.optString("id")); refreshAgenda()
+            }, LinearLayout.LayoutParams(-2, dp(36)))
+            agendaRows.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(9) })
         }
     }
 
@@ -801,49 +1669,37 @@ class MainActivity : Activity() {
         }
         AlertDialog.Builder(this)
             .setTitle("Precisão dos lembretes")
-            .setMessage("O Android pode atrasar lembretes para economizar bateria. Você pode permitir alarmes exatos nas configurações do sistema. A decisão fica com você.")
+            .setMessage("O Android pode atrasar lembretes para economizar bateria. Você pode permitir alarmes exatos nas configurações do sistema.")
             .setNegativeButton("Agora não", null)
             .setPositiveButton("Abrir configurações") { _, _ ->
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName")))
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName")))
+                }
             }.show()
     }
 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val manager = getSystemService(NOTIFICATION_SERVICE) as android.app.NotificationManager
-            manager.createNotificationChannel(android.app.NotificationChannel("gart_reminders", "Lembretes do GART", android.app.NotificationManager.IMPORTANCE_HIGH).apply {
-                description = "Alertas da agenda do GART"
-                enableVibration(true)
-                vibrationPattern = longArrayOf(0, 300, 150, 300)
-            })
+            manager.createNotificationChannel(
+                android.app.NotificationChannel("gart_reminders", "Lembretes do GART", android.app.NotificationManager.IMPORTANCE_HIGH).apply {
+                    description = "Alertas da agenda do GART"
+                    enableVibration(true)
+                    vibrationPattern = longArrayOf(0, 300, 150, 300)
+                }
+            )
         }
     }
 
-    private fun button(text: String, action: () -> Unit): Button = Button(this).apply {
+    private fun navButton(text: String, action: () -> Unit): Button = Button(this).apply {
         this.text = text
-        setTextColor(Color.rgb(61, 69, 83))
-        background = rounded(Color.rgb(238, 240, 245), 14)
+        textSize = 12.5f
         isAllCaps = false
+        setTypeface(typeface, Typeface.BOLD)
+        minHeight = 0; minimumHeight = 0; minWidth = 0; minimumWidth = 0
+        stateListAnimator = null
         setOnClickListener { action() }
     }
 
-    private fun navButton(text: String, action: () -> Unit): Button = button(text, action).apply {
-        isAllCaps = false; setTextSize(13f); setOnClickListener { action() }
-    }
-
-    private fun accentButton(text: String, action: () -> Unit): Button = button(text, action).apply {
-        setTextColor(Color.WHITE); background = rounded(cyan, 16); isAllCaps = false
-    }
-
-    private fun rounded(color: Int, radius: Int): GradientDrawable = GradientDrawable().apply {
-        setColor(color); cornerRadius = dp(radius).toFloat()
-    }
-
-    private fun label(text: String, size: Float, color: Int, bold: Boolean): TextView = TextView(this).apply {
-        this.text = text; textSize = size; setTextColor(color)
-        if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
-    }
-
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+    private fun dp(value: Int): Int = UiTheme.dp(this, value)
 }
-
