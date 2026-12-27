@@ -2,13 +2,14 @@
 
 Projeto do GART com duas frentes: o app Android e a versão de computador em `desktop/`.
 
-## Links diretos de download (GitHub Actions)
+## Download oficial (direto, sem login)
 
-- **Android APK (`GART-apk-debug`, 0.8.1):** [Baixar ZIP direto](https://github.com/arthurmotaantunes14-ai/ecossistema-gart/actions/runs/51681668597/artifacts/17806892320) · [Execução 51681668597](https://github.com/arthurmotaantunes14-ai/ecossistema-gart/actions/runs/51681668597) · [Todos os builds](https://github.com/arthurmotaantunes14-ai/ecossistema-gart/actions/workflows/android-apk.yml)
-- **Windows (`GART-Windows-exe`):** [Baixar ZIP direto](https://github.com/arthurmotaantunes14-ai/ecossistema-gart/actions/runs/51681668607/artifacts/17806924455) · [Execução 51681668607](https://github.com/arthurmotaantunes14-ai/ecossistema-gart/actions/runs/51681668607) · [Todos os builds](https://github.com/arthurmotaantunes14-ai/ecossistema-gart/actions/workflows/windows-exe.yml)
-- **Página de downloads (GitHub Pages):** https://arthurmotaantunes14-ai.github.io/ecossistema-gart/ (arquivos em `site/`, atualizados automaticamente pelo workflow `pages-download.yml` após cada build na `main`).
+- **Página oficial de downloads:** https://arthurmotaantunes14-ai.github.io/ecossistema-gart/
+- **Android (`Gart.apk`):** https://github.com/arthurmotaantunes14-ai/ecossistema-gart/releases/latest/download/Gart.apk
+- **Windows (`Gart.exe`):** https://github.com/arthurmotaantunes14-ai/ecossistema-gart/releases/latest/download/Gart.exe
+- **Pegar sua chave da API da Groq (grátis):** https://console.groq.com/keys
 
-> Para baixar artefatos do GitHub Actions, é preciso estar logado em uma conta GitHub (artefatos ficam disponíveis por 14 dias).
+> Cada link baixa o arquivo direto automaticamente, sem precisar abrir o GitHub ou fazer login. A cada novo build na `main`, os arquivos do release `latest` e a página de downloads são atualizados automaticamente.
 
 O app Android mantém a conexão HTTPS com a API compatível da Groq: usa `openai/gpt-oss-20b` para texto e `qwen/qwen3.8-27b` para analisar imagens. A agenda e o histórico ficam no aparelho por padrão; a sincronização com Firebase é opcional, exige uma conta Gart e envia esses dados ao projeto Firestore `gart-afa3e`. A chave Groq continua cifrada e somente no aparelho.
 

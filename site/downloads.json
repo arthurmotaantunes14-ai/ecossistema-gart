@@ -1,26 +1,19 @@
 {
   "repo": "arthurmotaantunes14-ai/ecossistema-gart",
-  "updatedAt": "2026-12-24T22:54:56Z",
+  "updatedAt": "2026-12-27T13:56:00Z",
+  "groqKeysUrl": "https://console.groq.com/keys",
   "android": {
     "version": "0.8.1",
-    "runId": 51681668597,
-    "artifactId": 17806892320,
-    "artifactName": "GART-apk-debug",
+    "fileName": "Gart.apk",
     "sizeMB": "9.1 MB",
     "updatedAt": "2026-12-24T22:54:52Z",
-    "downloadUrl": "https://github.com/arthurmotaantunes14-ai/ecossistema-gart/actions/runs/51681668597/artifacts/17806892320",
-    "runUrl": "https://github.com/arthurmotaantunes14-ai/ecossistema-gart/actions/runs/51681668597",
-    "workflowUrl": "https://github.com/arthurmotaantunes14-ai/ecossistema-gart/actions/workflows/android-apk.yml"
+    "downloadUrl": "https://github.com/arthurmotaantunes14-ai/ecossistema-gart/releases/latest/download/Gart.apk"
   },
   "windows": {
     "version": "Desktop",
-    "runId": 51681668607,
-    "artifactId": 17806924455,
-    "artifactName": "GART-Windows-exe",
+    "fileName": "Gart.exe",
     "sizeMB": "88.8 MB",
     "updatedAt": "2026-12-24T22:54:56Z",
-    "downloadUrl": "https://github.com/arthurmotaantunes14-ai/ecossistema-gart/actions/runs/51681668607/artifacts/17806924455",
-    "runUrl": "https://github.com/arthurmotaantunes14-ai/ecossistema-gart/actions/runs/51681668607",
-    "workflowUrl": "https://github.com/arthurmotaantunes14-ai/ecossistema-gart/actions/workflows/windows-exe.yml"
+    "downloadUrl": "https://github.com/arthurmotaantunes14-ai/ecossistema-gart/releases/latest/download/Gart.exe"
   }
 }
