@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>GART — Downloads</title>
+  <link rel="icon" type="image/png" href="gart_logo.png" />
+  <style>
+    :root {
+      --bg: #f4f6fb;
+      --surface: #ffffff;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #64748b;
+      --primary: #4f46e5;
+      --primary-hover: #4338ca;
+      --soft: #eef2ff;
+      --soft-border: #c7d2fe;
+      --badge-bg: #ecfdf5;
+      --badge-fg: #059669;
+      --shadow: 0 12px 36px rgba(15, 23, 42, 0.06);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0f172a;
+        --surface: #1e293b;
+        --border: #334155;
+        --text: #f8fafc;
+        --muted: #94a3b8;
+        --primary: #6366f1;
+        --primary-hover: #4f46e5;
+        --soft: #312e81;
+        --soft-border: #4f46e5;
+        --badge-bg: #064e3b;
+        --badge-fg: #34d399;
+        --shadow: 0 16px 48px rgba(0, 0, 0, 0.35);
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 40px 20px;
+    }
+    .wrap {
+      width: min(860px, 100%);
+    }
+    header {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      margin-bottom: 28px;
+    }
+    header img {
+      width: 60px;
+      height: 60px;
+      border-radius: 14px;
+      box-shadow: var(--shadow);
+    }
+    header h1 {
+      margin: 0;
+      font-size: 1.9rem;
+      letter-spacing: -0.02em;
+    }
+    header p {
+      margin: 4px 0 0;
+      color: var(--muted);
+      font-size: 0.98rem;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+      gap: 18px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 24px;
+      box-shadow: var(--shadow);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .card-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+    }
+    .card h2 {
+      margin: 0;
+      font-size: 1.25rem;
+    }
+    .badge {
+      background: var(--badge-bg);
+      color: var(--badge-fg);
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 700;
+    }
+    .meta {
+      color: var(--muted);
+      font-size: 0.88rem;
+      line-height: 1.5;
+      margin: 0;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      text-decoration: none;
+      font-weight: 700;
+      font-size: 0.95rem;
+      padding: 13px 16px;
+      border-radius: 12px;
+      background: var(--primary);
+      color: #fff;
+      transition: background 0.15s ease, transform 0.1s ease;
+    }
+    .btn:hover { background: var(--primary-hover); }
+    .btn:active { transform: scale(0.99); }
+    .btn-sec {
+      background: var(--soft);
+      color: var(--text);
+      border: 1px solid var(--soft-border);
+      font-weight: 600;
+      font-size: 0.88rem;
+      padding: 10px 14px;
+    }
+    .btn-sec:hover { filter: brightness(0.97); }
+    .links {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.84rem;
+      margin-top: 2px;
+    }
+    .links a {
+      color: var(--muted);
+      text-decoration: none;
+    }
+    .links a:hover {
+      color: var(--primary);
+      text-decoration: underline;
+    }
+    .note {
+      margin-top: 22px;
+      padding: 14px 18px;
+      border-radius: 14px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 0.86rem;
+      line-height: 1.55;
+    }
+    footer {
+      margin-top: 22px;
+      text-align: center;
+      color: var(--muted);
+      font-size: 0.82rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <img src="gart_logo.png" alt="Logo GART" />
+      <div>
+        <h1>Ecossistema GART</h1>
+        <p>Links diretos para os builds mais recentes no GitHub Actions.</p>
+      </div>
+    </header>
+
+    <div class="grid">
+      <section class="card">
+        <div class="card-top">
+          <h2>Android (APK)</h2>
+          <span class="badge" id="android-ver">v0.8.1</span>
+        </div>
+        <p class="meta" id="android-meta">
+          Artefato <strong>GART-apk-debug</strong> · ~9.1 MB<br />
+          Inclui Estúdio de Documentos, Google OAuth, Sync Firebase e tema automático.
+        </p>
+        <a class="btn" id="android-dl" href="https://github.com/arthurmotaantunes14-ai/ecossistema-gart/actions/runs/51681668597/artifacts/17806892320" target="_blank" rel="noopener">
+          Baixar APK direto (Actions)
+        </a>
+        <a class="btn btn-sec" id="android-run" href="https://github.com/arthurmotaantunes14-ai/ecossistema-gart/actions/runs/51681668597" target="_blank" rel="noopener">
+          Abrir execução no Actions
+        </a>
+        <div class="links">
+          <a id="android-wf" href="https://github.com/arthurmotaantunes14-ai/ecossistema-gart/actions/workflows/android-apk.yml" target="_blank" rel="noopener">Histórico de builds →</a>
+          <span id="android-date">Build 24/12/2026</span>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-top">
+          <h2>Windows (Gart.exe)</h2>
+          <span class="badge" id="win-ver">Desktop</span>
+        </div>
+        <p class="meta" id="win-meta">
+          Artefato <strong>GART-Windows-exe</strong> · ~88.8 MB<br />
+          Logo oficial, tema claro/escuro automático, Estúdio de Documentos e Sync Firebase.
+        </p>
+        <a class="btn" id="win-dl" href="https://github.com/arthurmotaantunes14-ai/ecossistema-gart/actions/runs/51681668607/artifacts/17806924455" target="_blank" rel="noopener">
+          Baixar Gart.exe direto (Actions)
+        </a>
+        <a class="btn btn-sec" id="win-run" href="https://github.com/arthurmotaantunes14-ai/ecossistema-gart/actions/runs/51681668607" target="_blank" rel="noopener">
+          Abrir execução no Actions
+        </a>
+        <div class="links">
+          <a id="win-wf" href="https://github.com/arthurmotaantunes14-ai/ecossistema-gart/actions/workflows/windows-exe.yml" target="_blank" rel="noopener">Histórico de builds →</a>
+          <span id="win-date">Build 24/12/2026</span>
+        </div>
+      </section>
+    </div>
+
+    <div class="note">
+      <strong>Como funciona:</strong> cada botão baixa diretamente o arquivo ZIP mais recente gerado pelo <strong>GitHub Actions</strong> (sem precisar navegar pelas pastas). Para baixar artefatos do Actions, é necessário estar logado em uma conta GitHub. Artefatos ficam disponíveis por 14 dias e esta página é atualizada automaticamente a cada novo build na <code>main</code>.
+    </div>
+
+    <footer>
+      <a href="https://github.com/arthurmotaantunes14-ai/ecossistema-gart/actions" target="_blank" rel="noopener" style="color:inherit">Abrir painel completo do GitHub Actions</a>
+    </footer>
+  </div>
+
+  <script>
+    function fmtDate(iso) {
+      if (!iso) return "";
+      try {
+        return "Build " + new Date(iso).toLocaleDateString("pt-BR");
+      } catch {
+        return "";
+      }
+    }
+    fetch("downloads.json?t=" + Date.now())
+      .then(r => r.ok ? r.json() : null)
+      .then(data => {
+        if (!data) return;
+        if (data.android) {
+          document.getElementById("android-ver").textContent = "v" + (data.android.version || "0.8.1");
+          document.getElementById("android-dl").href = data.android.downloadUrl;
+          document.getElementById("android-run").href = data.android.runUrl;
+          document.getElementById("android-wf").href = data.android.workflowUrl;
+          document.getElementById("android-date").textContent = fmtDate(data.android.updatedAt);
+          document.getElementById("android-meta").innerHTML =
+            `Artefato <strong>${data.android.artifactName}</strong> · ${data.android.sizeMB}<br />Inclui Estúdio de Documentos, Google OAuth, Sync Firebase e tema automático.`;
+        }
+        if (data.windows) {
+          document.getElementById("win-ver").textContent = data.windows.version || "Desktop";
+          document.getElementById("win-dl").href = data.windows.downloadUrl;
+          document.getElementById("win-run").href = data.windows.runUrl;
+          document.getElementById("win-wf").href = data.windows.workflowUrl;
+          document.getElementById("win-date").textContent = fmtDate(data.windows.updatedAt);
+          document.getElementById("win-meta").innerHTML =
+            `Artefato <strong>${data.windows.artifactName}</strong> · ${data.windows.sizeMB}<br />Logo oficial, tema claro/escuro automático, Estúdio de Documentos e Sync Firebase.`;
+        }
+      })
+      .catch(() => {});
+  </script>
+</body>
+</html>
