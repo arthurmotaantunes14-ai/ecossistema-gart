@@ -2,13 +2,15 @@ name: Gerar executável do GART para Windows
 
 on:
   push:
+    branches:
+      - main
     paths:
       - 'desktop/**'
       - '.github/workflows/windows-exe.yml'
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   windows-exe:
@@ -38,10 +40,21 @@ jobs:
           --hidden-import pyttsx3.drivers.sapi5 --hidden-import win32com.client
           --hidden-import pythoncom --hidden-import pywintypes
           desktop/GART.py
-      - name: Guardar executável para baixar
+      - name: Guardar executável como artefato
         uses: actions/upload-artifact@v4
         with:
           name: GART-Windows-exe
           path: dist/Gart.exe
           if-no-files-found: error
           retention-days: 14
+      - name: Publicar Gart.exe no Release oficial (latest)
+        if: github.ref == 'refs/heads/main'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view latest *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create latest --title "GART — Versão mais recente" --notes "Downloads oficiais diretos do Ecossistema GART (Android APK e Windows Gart.exe). Atualizado automaticamente a cada build na main." --latest
+          }
+          gh release upload latest dist/Gart.exe --clobber

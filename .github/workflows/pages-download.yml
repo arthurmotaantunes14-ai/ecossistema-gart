@@ -19,7 +19,6 @@ on:
 
 permissions:
   contents: read
-  actions: read
   pages: write
   id-token: write
 
@@ -39,7 +38,7 @@ jobs:
         with:
           ref: main
 
-      - name: Atualizar links diretos do Actions em downloads.json
+      - name: Atualizar metadados do Release oficial em downloads.json
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -50,33 +49,6 @@ jobs:
 
           repo = os.environ["REPO"]
 
-          def get_latest(workflow_file, artifact_name):
-              raw = subprocess.check_output([
-                  "gh", "api",
-                  f"repos/{repo}/actions/workflows/{workflow_file}/runs?branch=main&status=success&per_page=5"
-              ]).decode("utf-8")
-              runs = json.loads(raw).get("workflow_runs", [])
-              for r in runs:
-                  run_id = r["id"]
-                  art_raw = subprocess.check_output([
-                      "gh", "api",
-                      f"repos/{repo}/actions/runs/{run_id}/artifacts"
-                  ]).decode("utf-8")
-                  for a in json.loads(art_raw).get("artifacts", []):
-                      if a["name"] == artifact_name and not a.get("expired", False):
-                          mb = a["size_in_bytes"] / (1024 * 1024)
-                          return {
-                              "runId": run_id,
-                              "artifactId": a["id"],
-                              "artifactName": artifact_name,
-                              "sizeMB": f"{mb:.1f} MB",
-                              "updatedAt": a.get("updated_at") or r.get("updated_at"),
-                              "downloadUrl": f"https://github.com/{repo}/actions/runs/{run_id}/artifacts/{a['id']}",
-                              "runUrl": f"https://github.com/{repo}/actions/runs/{run_id}",
-                              "workflowUrl": f"https://github.com/{repo}/actions/workflows/{workflow_file}",
-                          }
-              return None
-
           gradle_txt = open("app/build.gradle.kts", encoding="utf-8").read()
           m = re.search(r'versionName\s*=\s*"([^"]+)"', gradle_txt)
           android_ver = m.group(1) if m else "0.8.1"
@@ -86,16 +58,25 @@ jobs:
 
           data["repo"] = repo
           data["updatedAt"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+          data["android"]["version"] = android_ver
+          data["android"]["downloadUrl"] = f"https://github.com/{repo}/releases/latest/download/Gart.apk"
+          data["windows"]["downloadUrl"] = f"https://github.com/{repo}/releases/latest/download/Gart.exe"
 
-          android = get_latest("android-apk.yml", "GART-apk-debug")
-          if android:
-              android["version"] = android_ver
-              data["android"] = android
-
-          win = get_latest("windows-exe.yml", "GART-Windows-exe")
-          if win:
-              win["version"] = "Desktop"
-              data["windows"] = win
+          try:
+              raw = subprocess.check_output(["gh", "api", f"repos/{repo}/releases/tags/latest"]).decode("utf-8")
+              rel = json.loads(raw)
+              for a in rel.get("assets", []):
+                  mb = f"{a['size'] / (1024 * 1024):.1f} MB"
+                  if a["name"] == "Gart.apk":
+                      data["android"]["sizeMB"] = mb
+                      data["android"]["updatedAt"] = a.get("updated_at")
+                      data["android"]["downloadUrl"] = a.get("browser_download_url", data["android"]["downloadUrl"])
+                  elif a["name"] == "Gart.exe":
+                      data["windows"]["sizeMB"] = mb
+                      data["windows"]["updatedAt"] = a.get("updated_at")
+                      data["windows"]["downloadUrl"] = a.get("browser_download_url", data["windows"]["downloadUrl"])
+          except Exception as e:
+              print("Aviso: release latest ainda não encontrado:", e)
 
           with open("site/downloads.json", "w", encoding="utf-8") as f:
               json.dump(data, f, ensure_ascii=False, indent=2)
