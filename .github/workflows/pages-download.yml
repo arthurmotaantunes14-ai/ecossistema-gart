@@ -1,0 +1,115 @@
+name: Publicar página de downloads (GitHub Pages)
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'site/**'
+      - '.github/workflows/pages-download.yml'
+  workflow_run:
+    workflows:
+      - "Gerar APK do GART"
+      - "Gerar executável do GART para Windows"
+    types:
+      - completed
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build-and-deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Baixar código da main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Atualizar links diretos do Actions em downloads.json
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re, subprocess
+          from datetime import datetime, timezone
+
+          repo = os.environ["REPO"]
+
+          def get_latest(workflow_file, artifact_name):
+              raw = subprocess.check_output([
+                  "gh", "api",
+                  f"repos/{repo}/actions/workflows/{workflow_file}/runs?branch=main&status=success&per_page=5"
+              ]).decode("utf-8")
+              runs = json.loads(raw).get("workflow_runs", [])
+              for r in runs:
+                  run_id = r["id"]
+                  art_raw = subprocess.check_output([
+                      "gh", "api",
+                      f"repos/{repo}/actions/runs/{run_id}/artifacts"
+                  ]).decode("utf-8")
+                  for a in json.loads(art_raw).get("artifacts", []):
+                      if a["name"] == artifact_name and not a.get("expired", False):
+                          mb = a["size_in_bytes"] / (1024 * 1024)
+                          return {
+                              "runId": run_id,
+                              "artifactId": a["id"],
+                              "artifactName": artifact_name,
+                              "sizeMB": f"{mb:.1f} MB",
+                              "updatedAt": a.get("updated_at") or r.get("updated_at"),
+                              "downloadUrl": f"https://github.com/{repo}/actions/runs/{run_id}/artifacts/{a['id']}",
+                              "runUrl": f"https://github.com/{repo}/actions/runs/{run_id}",
+                              "workflowUrl": f"https://github.com/{repo}/actions/workflows/{workflow_file}",
+                          }
+              return None
+
+          gradle_txt = open("app/build.gradle.kts", encoding="utf-8").read()
+          m = re.search(r'versionName\s*=\s*"([^"]+)"', gradle_txt)
+          android_ver = m.group(1) if m else "0.8.1"
+
+          with open("site/downloads.json", encoding="utf-8") as f:
+              data = json.load(f)
+
+          data["repo"] = repo
+          data["updatedAt"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+          android = get_latest("android-apk.yml", "GART-apk-debug")
+          if android:
+              android["version"] = android_ver
+              data["android"] = android
+
+          win = get_latest("windows-exe.yml", "GART-Windows-exe")
+          if win:
+              win["version"] = "Desktop"
+              data["windows"] = win
+
+          with open("site/downloads.json", "w", encoding="utf-8") as f:
+              json.dump(data, f, ensure_ascii=False, indent=2)
+          print(json.dumps(data, ensure_ascii=False, indent=2))
+          PY
+
+      - name: Configurar Pages
+        uses: actions/configure-pages@v5
+
+      - name: Empacotar site/
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - name: Publicar no GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
