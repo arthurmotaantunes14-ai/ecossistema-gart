@@ -1203,11 +1203,15 @@ class MainActivity : Activity() {
             val asksAgenda = listOf("agenda", "lembrete", "compromisso", "evento", "hoje", "amanhã", "amanha").any { lower.contains(it) }
             val promptWithContext = if (asksAgenda) {
                 val items = AgendaStore.all(this)
-                if (items.isNotEmpty()) {
+                if (items.length() > 0) {
                     val df = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale("pt", "BR"))
-                    val listText = items.take(10).joinToString("\n") { ev ->
-                        "- ${ev.optString("title")} (${df.format(Date(ev.optLong("time")))})"
-                    }
+                    val listText = buildString {
+                        for (i in 0 until minOf(items.length(), 10)) {
+                            val ev = items.optJSONObject(i) ?: continue
+                            append("- ").append(ev.optString("title")).append(" (")
+                                .append(df.format(Date(ev.optLong("time")))).append(")\n")
+                        }
+                    }.trim()
                     "Agenda local do usuário:\n$listText\n\nPergunta do usuário: $prompt"
                 } else {
                     prompt
