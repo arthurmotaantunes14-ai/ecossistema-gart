@@ -57,6 +57,9 @@ class MainActivity : Activity() {
     private lateinit var chatLines: LinearLayout
     private lateinit var chatScroll: ScrollView
     private lateinit var keyStatus: TextView
+    private lateinit var modeToggleBtn: Button
+    private lateinit var primaryBarBtn: Button
+    private lateinit var secondaryBarBtn: Button
     private lateinit var accountPill: TextView
     private lateinit var messageField: EditText
     private lateinit var imageStatus: TextView
@@ -74,6 +77,8 @@ class MainActivity : Activity() {
     private lateinit var accountNav: Button
 
     private var apiKey = ""
+    private var useLocalAi = true
+    private lateinit var localLlm: LocalLlmManager
     private var selectedImageUri: Uri? = null
     private var voiceOutputEnabled = false
     private var textToSpeech: TextToSpeech? = null
@@ -84,7 +89,7 @@ class MainActivity : Activity() {
 
     private lateinit var messages: JSONArray
     private val systemPrompt =
-        "Você é o Gart, um assistente prestativo. Responda em português, com clareza e sem enrolar. " +
+        "Você é o Arth, um assistente prestativo. Responda em português, com clareza e sem enrolar. " +
             "Você pode criar lembretes na agenda local (create_reminder) quando o usuário pedir explicitamente com título, data e horário. " +
             "Você também pode gerar arquivos reais no aparelho (create_document): slides PowerPoint (pptx), PDF (pdf), documento Word (docx), planilha (csv), apresentação web interativa (html), markdown (md) ou texto (txt). " +
             "Quando o usuário pedir para criar/gerar slides, PDF, documento, planilha, apresentação, resumo em arquivo ou notas, chame create_document automaticamente e depois explique brevemente o que foi criado. " +
@@ -111,6 +116,8 @@ class MainActivity : Activity() {
         createNotificationChannel()
         ReminderScheduler.restore(this)
         apiKey = SecureStore.read(this, "groq_api_key").orEmpty()
+        useLocalAi = getSharedPreferences("arth_local_ai", MODE_PRIVATE).getBoolean("use_local_ai", true)
+        localLlm = LocalLlmManager(this)
         textToSpeech = TextToSpeech(this) { status ->
             if (status == TextToSpeech.SUCCESS) textToSpeech?.language = Locale("pt", "BR")
         }
@@ -119,6 +126,13 @@ class MainActivity : Activity() {
         buildShell()
         startSyncIfAllowed()
         refreshAccountUi()
+        if (useLocalAi) {
+            localLlm.getActiveModelPath()?.let { path ->
+                localLlm.loadModel(path, localSystemPrompt()) { _, _ ->
+                    updateKeyStatus()
+                }
+            }
+        }
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 301)
         }
@@ -140,7 +154,7 @@ class MainActivity : Activity() {
             setPadding(dp(16), dp(10), dp(16), dp(8))
         }
         val icon = ImageView(this).apply {
-            setImageResource(R.drawable.ic_gart)
+            setImageResource(R.drawable.ic_arth)
         }
         header.addView(icon, LinearLayout.LayoutParams(dp(36), dp(36)))
 
@@ -148,8 +162,8 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(10), 0, 0, 0)
         }
-        brand.addView(UiTheme.label(this, "Gart", 20f, UiTheme.textPrimary, true))
-        brand.addView(UiTheme.label(this, "IA · Slides · PDF · Agenda", 11f, UiTheme.textMuted, false))
+        brand.addView(UiTheme.label(this, "Arth", 20f, UiTheme.textPrimary, true))
+        brand.addView(UiTheme.label(this, "IA Local · Slides · PDF · Agenda", 11f, UiTheme.textMuted, false))
         header.addView(brand, LinearLayout.LayoutParams(0, -2, 1f))
 
         accountPill = UiTheme.label(this, "Entrar", 12f, UiTheme.primary, true).apply {
@@ -245,16 +259,23 @@ class MainActivity : Activity() {
         val apiBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), dp(7), dp(8), dp(7))
+            setPadding(dp(10), dp(7), dp(8), dp(7))
             background = UiTheme.rounded(this@MainActivity, UiTheme.surface, 16, UiTheme.border, 1)
         }
-        keyStatus = UiTheme.label(this, "", 12f, UiTheme.textSecondary, true)
+        keyStatus = UiTheme.label(this, "", 11.5f, UiTheme.textSecondary, true)
         apiBar.addView(keyStatus, LinearLayout.LayoutParams(0, -2, 1f))
-        apiBar.addView(UiTheme.button(this, "Chave", UiTheme.surfaceNeutral, UiTheme.textPrimary, 10, UiTheme.border) {
-            showApiKeyDialog()
-        }, LinearLayout.LayoutParams(-2, dp(34)))
-        val testParams = LinearLayout.LayoutParams(-2, dp(34)).apply { leftMargin = dp(6) }
-        apiBar.addView(UiTheme.primaryButton(this, "Testar", 10) { testApiConnection() }, testParams)
+        modeToggleBtn = UiTheme.button(this, "Local", UiTheme.surfaceMuted, UiTheme.primary, 10, UiTheme.borderAccent) {
+            toggleAiMode()
+        }
+        apiBar.addView(modeToggleBtn, LinearLayout.LayoutParams(-2, dp(32)))
+        primaryBarBtn = UiTheme.button(this, "Modelos", UiTheme.surfaceNeutral, UiTheme.textPrimary, 10, UiTheme.border) {
+            if (useLocalAi) showLocalModelsDialog() else showApiKeyDialog()
+        }
+        apiBar.addView(primaryBarBtn, LinearLayout.LayoutParams(-2, dp(32)).apply { leftMargin = dp(5) })
+        secondaryBarBtn = UiTheme.primaryButton(this, "Novo", 10) {
+            onSecondaryBarClick()
+        }
+        apiBar.addView(secondaryBarBtn, LinearLayout.LayoutParams(-2, dp(32)).apply { leftMargin = dp(5) })
         page.addView(apiBar, LinearLayout.LayoutParams(-1, -2))
 
         chatScroll = ScrollView(this).apply {
@@ -411,7 +432,7 @@ class MainActivity : Activity() {
         }
         formCard.addView(studioStatus)
 
-        formCard.addView(UiTheme.primaryButton(this, "Gerar arquivo com Gart", 14) {
+        formCard.addView(UiTheme.primaryButton(this, "Gerar arquivo com Arth", 14) {
             val topic = topicInput.text.toString().trim()
             if (topic.isBlank()) {
                 topicInput.error = "Informe um tema ou título"
@@ -423,7 +444,7 @@ class MainActivity : Activity() {
         inner.addView(formCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(18) })
 
         // Generated docs list
-        inner.addView(UiTheme.label(this, "Arquivos gerados (Downloads/GART)", 14f, UiTheme.textPrimary, true).apply {
+        inner.addView(UiTheme.label(this, "Arquivos gerados (Downloads/Arth)", 14f, UiTheme.textPrimary, true).apply {
             setPadding(dp(2), 0, 0, dp(8))
         })
         docsListContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -461,7 +482,17 @@ class MainActivity : Activity() {
     }
 
     private fun generateStudioDocument(format: String, topic: String, details: String, length: String) {
-        if (apiKey.isBlank()) {
+        if (useLocalAi) {
+            if (!localLlm.isReady) {
+                UiTheme.dialogBuilder(this)
+                    .setTitle("Modelo local necessário")
+                    .setMessage("Baixe ou carregue um modelo local na aba Chat → Modelos (ou troque para Groq) antes de gerar arquivos.")
+                    .setNegativeButton("Fechar", null)
+                    .setPositiveButton("Abrir Modelos") { _, _ -> showLocalModelsDialog() }
+                    .show()
+                return
+            }
+        } else if (apiKey.isBlank()) {
             UiTheme.dialogBuilder(this)
                 .setTitle("Chave Groq necessária")
                 .setMessage("Configure sua chave Groq na aba Chat antes de gerar arquivos com IA.")
@@ -470,12 +501,12 @@ class MainActivity : Activity() {
         }
         studioStatus.visibility = View.VISIBLE
         studioStatus.setTextColor(UiTheme.primary)
-        studioStatus.text = "Gart está criando seu arquivo ${format.uppercase(Locale.ROOT)}…"
+        studioStatus.text = "Arth está criando seu arquivo ${format.uppercase(Locale.ROOT)}…"
         Thread {
             try {
                 val content = requestDocumentContentFromGroq(format, topic, details, length)
                 val doc = DocumentGenerator.generateFromStructuredText(
-                    this, format, topic, "Gerado pelo Gart · $length", content
+                    this, format, topic, "Gerado pelo Arth · $length", content
                 )
                 runOnUiThread {
                     studioStatus.setTextColor(UiTheme.success)
@@ -518,6 +549,9 @@ class MainActivity : Activity() {
             append("Tema: ").append(topic)
             if (details.isNotBlank()) append("\nInstruções extras: ").append(details)
             append("\nExtensão desejada: ").append(length)
+        }
+        if (useLocalAi && localLlm.isReady) {
+            return localLlm.generateOnceSync(sys, userText)
         }
         val msgs = JSONArray()
             .put(JSONObject().put("role", "system").put("content", sys))
@@ -669,7 +703,7 @@ class MainActivity : Activity() {
         mailCard.addView(UiTheme.label(this, "Rascunhar e-mail (Gmail)", 17f, UiTheme.textPrimary, true))
         mailCard.addView(UiTheme.label(
             this,
-            "O Gart prepara o texto e abre o Gmail para você escolher a conta e confirmar o envio.",
+            "O Arth prepara o texto e abre o Gmail para você escolher a conta e confirmar o envio.",
             12.5f, UiTheme.textMuted, false
         ).apply { setPadding(0, dp(3), 0, dp(12)) })
 
@@ -689,10 +723,10 @@ class MainActivity : Activity() {
             mailCard.addView(field, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
         }
         val mailBtns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        mailBtns.addView(UiTheme.button(this, "Rascunhar com Gart", UiTheme.surfaceMuted, UiTheme.primary, 12, UiTheme.borderAccent) {
+        mailBtns.addView(UiTheme.button(this, "Rascunhar com Arth", UiTheme.surfaceMuted, UiTheme.primary, 12, UiTheme.borderAccent) {
             val idea = request.text.toString().trim()
             if (idea.isBlank()) { request.error = "Descreva o que quer comunicar"; return@button }
-            val progress = UiTheme.dialogBuilder(this).setMessage("Gart está escrevendo o rascunho…").setCancelable(false).create()
+            val progress = UiTheme.dialogBuilder(this).setMessage("Arth está escrevendo o rascunho…").setCancelable(false).create()
             progress.show()
             Thread {
                 val draft = try { generateEmailDraft(idea, subject.text.toString().trim()) }
@@ -803,7 +837,7 @@ class MainActivity : Activity() {
         profileRow.addView(avatar, LinearLayout.LayoutParams(dp(44), dp(44)))
 
         val info = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, 0, 0) }
-        info.addView(UiTheme.label(this, user.displayName?.takeIf { it.isNotBlank() } ?: "Conta Gart", 15f, UiTheme.textPrimary, true))
+        info.addView(UiTheme.label(this, user.displayName?.takeIf { it.isNotBlank() } ?: "Conta Arth", 15f, UiTheme.textPrimary, true))
         info.addView(UiTheme.label(this, user.email.orEmpty(), 12.5f, UiTheme.textSecondary, false))
         info.addView(UiTheme.label(this, "UID: ${user.uid.take(10)}…", 10.5f, UiTheme.textMuted, false))
         profileRow.addView(info, LinearLayout.LayoutParams(0, -2, 1f))
@@ -934,7 +968,7 @@ class MainActivity : Activity() {
             addView(password)
         }
         UiTheme.dialogBuilder(this)
-            .setTitle("Entrar ou criar conta Gart")
+            .setTitle("Entrar ou criar conta Arth")
             .setMessage("Depois de entrar, você pode vincular sua conta Google a este mesmo UID Firebase.")
             .setView(fields)
             .setNegativeButton("Cancelar", null)
@@ -974,7 +1008,7 @@ class MainActivity : Activity() {
     private fun confirmCloudSync(uid: String) {
         UiTheme.dialogBuilder(this)
             .setTitle("Ativar sincronização?")
-            .setMessage("O Gart vai enviar seu histórico de chat e eventos da agenda para o Firestore do projeto gart-afa3e. A chave Groq permanece somente local.")
+            .setMessage("O Arth vai enviar seu histórico de chat e eventos da agenda para o Firestore do projeto gart-afa3e. A chave Groq permanece somente local.")
             .setNegativeButton("Agora não", null)
             .setPositiveButton("Ativar e sincronizar") { _, _ ->
                 getSharedPreferences("gart_cloud", MODE_PRIVATE).edit().putBoolean("sync_$uid", true).apply()
@@ -1022,26 +1056,50 @@ class MainActivity : Activity() {
     }
 
     private fun generateEmailDraft(idea: String, subjectHint: String): String {
-        if (apiKey.isBlank()) throw IllegalStateException("Configure sua chave Groq no Chat antes de pedir um rascunho.")
+        val sys = "Escreva apenas o corpo de um e-mail em português, natural e adequado ao contexto. Não invente fatos, nomes ou compromissos. Não inclua assunto, destinatário, comentários nem aspas."
+        val user = "Assunto informado (se houver): $subjectHint\nPedido: $idea"
+        if (useLocalAi && localLlm.isReady) {
+            return localLlm.generateOnceSync(sys, user)
+                .ifBlank { throw IllegalStateException("O modelo local retornou um rascunho vazio.") }
+        }
+        if (apiKey.isBlank()) throw IllegalStateException("Carregue um modelo local (ou configure sua chave Groq) no Chat antes de pedir um rascunho.")
         val messages = JSONArray()
-            .put(JSONObject().put("role", "system").put("content", "Escreva apenas o corpo de um e-mail em português, natural e adequado ao contexto. Não invente fatos, nomes ou compromissos. Não inclua assunto, destinatário, comentários nem aspas."))
-            .put(JSONObject().put("role", "user").put("content", "Assunto informado (se houver): $subjectHint\nPedido: $idea"))
+            .put(JSONObject().put("role", "system").put("content", sys))
+            .put(JSONObject().put("role", "user").put("content", user))
         val body = JSONObject().put("model", "openai/gpt-oss-20b").put("messages", messages).put("temperature", 0.4)
         val raw = callGroqRaw(body)
         return JSONObject(raw).getJSONArray("choices").getJSONObject(0).getJSONObject("message").optString("content").trim()
             .ifBlank { throw IllegalStateException("A Groq retornou um rascunho vazio.") }
     }
 
+    private fun localSystemPrompt(): String {
+        val name = SecureStore.read(this, "local_profile_name").orEmpty().trim()
+        val nameLine = if (name.isNotBlank()) "O nome do usuário é $name. " else ""
+        return "Você é o Arth, um assistente de IA local rodando direto no celular. " +
+            nameLine +
+            "Responda sempre em português do Brasil, de forma clara, simpática e direta."
+    }
+
     private fun sendMessage() {
-        if (sending) { addChatLine("Gart", "Aguarde a resposta anterior terminar."); return }
+        if (sending) { addChatLine("Arth", "Aguarde a resposta anterior terminar."); return }
         val prompt = messageField.text.toString().trim()
         val imageToSend = selectedImageUri
-        if (apiKey.isBlank()) { addChatLine("Aviso", "Informe e salve sua chave Groq acima."); return }
-        if (!apiKey.startsWith("gsk_")) {
-            addChatLine("Gart", "A chave salva não parece ser da Groq. Toque em ‘Chave’ e use uma chave gsk_ criada em console.groq.com.")
+        if (prompt.isBlank() && imageToSend == null) return
+
+        if (useLocalAi) {
+            if (imageToSend != null) {
+                addChatLine("Arth", "Análise de imagem usa a nuvem (Groq). Troque para Groq no topo ou envie apenas texto no modo Local.")
+                return
+            }
+            sendLocalMessage(prompt)
             return
         }
-        if (prompt.isBlank() && imageToSend == null) return
+
+        if (apiKey.isBlank()) { addChatLine("Aviso", "Informe e salve sua chave Groq acima."); return }
+        if (!apiKey.startsWith("gsk_")) {
+            addChatLine("Arth", "A chave salva não parece ser da Groq. Toque em ‘Chave’ e use uma chave gsk_ criada em console.groq.com.")
+            return
+        }
         val userText = prompt.ifBlank { "Descreva esta imagem." }
         addChatLine("Você", if (imageToSend == null) userText else "$userText\n[Imagem anexada]")
         messageField.text.clear()
@@ -1111,7 +1169,7 @@ class MainActivity : Activity() {
             saveMessages()
             runOnUiThread {
                 sending = false
-                addChatLine("Gart", result)
+                addChatLine("Arth", result)
                 generatedDocs.forEach { doc ->
                     chatLines.addView(
                         buildDocCard(doc, "Criado agora", false),
@@ -1124,12 +1182,75 @@ class MainActivity : Activity() {
         }.start()
     }
 
+    private fun sendLocalMessage(prompt: String) {
+        val activePath = localLlm.getActiveModelPath()
+        if (activePath == null) {
+            addChatLine("Arth", "Nenhum modelo local instalado ainda. Toque em 'Modelos' acima para baixar o Arth Mini (~585 MB) e rodar IA offline no celular.")
+            showLocalModelsDialog()
+            return
+        }
+
+        addChatLine("Você", prompt)
+        messageField.text.clear()
+        appendChatMessage("user", prompt)
+
+        val replyView = addChatLine("Arth", "Pensando localmente…")
+        sending = true
+        updateKeyStatus()
+
+        val runInference = {
+            val promptWithContext = if (mentionsAgenda(prompt)) {
+                val agendaInfo = AgendaStore.contextForPrompt(this)
+                if (agendaInfo.isNotBlank()) "$agendaInfo\n\nPergunta do usuário: $prompt" else prompt
+            } else {
+                prompt
+            }
+            localLlm.sendStreaming(
+                prompt = promptWithContext,
+                onChunk = { partial ->
+                    replyView.text = partial
+                    chatScroll.post { chatScroll.fullScroll(View.FOCUS_DOWN) }
+                },
+                onComplete = { finalReply ->
+                    sending = false
+                    replyView.text = finalReply
+                    appendChatMessage("assistant", finalReply)
+                    saveMessages()
+                    updateKeyStatus()
+                    chatScroll.post { chatScroll.fullScroll(View.FOCUS_DOWN) }
+                    speakResponse(finalReply)
+                },
+                onError = { err ->
+                    sending = false
+                    replyView.text = "Erro local: $err"
+                    updateKeyStatus()
+                }
+            )
+        }
+
+        if (localLlm.isReady) {
+            runInference()
+        } else {
+            replyView.text = "Carregando modelo local na memória…"
+            localLlm.loadModel(activePath, localSystemPrompt()) { ok, msg ->
+                updateKeyStatus()
+                if (ok) {
+                    replyView.text = "Pensando localmente…"
+                    runInference()
+                } else {
+                    sending = false
+                    replyView.text = msg
+                }
+            }
+        }
+    }
+
     private fun groqChat(requestMessages: JSONArray, searchWeb: Boolean, hasImage: Boolean): JSONObject {
         val reminderTool = JSONObject()
             .put("type", "function")
             .put("function", JSONObject()
                 .put("name", "create_reminder")
-                .put("description", "Cria um lembrete na agenda local do GART. Exige título, data e horário.")
+                .put("description", "Cria um lembrete na agenda local do Arth. Exige título, data e horário.")
                 .put("parameters", JSONObject()
                     .put("type", "object")
                     .put("properties", JSONObject()
@@ -1165,12 +1286,12 @@ class MainActivity : Activity() {
 
     private fun createDocumentFromTool(args: JSONObject): Pair<String, GeneratedDoc?> {
         val format = args.optString("format").trim().ifBlank { "pdf" }
-        val title = args.optString("title").trim().ifBlank { "Documento Gart" }
+        val title = args.optString("title").trim().ifBlank { "Documento Arth" }
         val content = args.optString("content").trim()
         if (content.isBlank()) return "Conteúdo vazio para gerar o arquivo." to null
         return try {
             val doc = DocumentGenerator.generateFromStructuredText(
-                this, format, title, "Gerado pelo Gart", content
+                this, format, title, "Gerado pelo Arth", content
             )
             runOnUiThread { if (::docsListContainer.isInitialized && studioPage.visibility == View.VISIBLE) refreshDocsList() }
             "Arquivo '${doc.fileName}' criado em ${doc.publicLocation}." to doc
@@ -1185,18 +1306,18 @@ class MainActivity : Activity() {
             type = "image/*"
         }
         try { startActivityForResult(intent, 302) }
-        catch (_: Exception) { addChatLine("Gart", "Não consegui abrir a galeria neste aparelho.") }
+        catch (_: Exception) { addChatLine("Arth", "Não consegui abrir a galeria neste aparelho.") }
     }
 
     private fun startVoiceInput() {
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-BR")
-            putExtra(RecognizerIntent.EXTRA_PROMPT, "Fale com o Gart")
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Fale com o Arth")
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
         }
         try { startActivityForResult(intent, 303) }
-        catch (_: Exception) { addChatLine("Gart", "Este aparelho não tem um serviço de reconhecimento de voz disponível.") }
+        catch (_: Exception) { addChatLine("Arth", "Este aparelho não tem um serviço de reconhecimento de voz disponível.") }
     }
 
     private fun toggleVoiceOutput() {
@@ -1208,7 +1329,7 @@ class MainActivity : Activity() {
 
     private fun speakResponse(text: String) {
         if (voiceOutputEnabled && text.isNotBlank()) {
-            textToSpeech?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "gart-response")
+            textToSpeech?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "arth-response")
         }
     }
 
@@ -1226,8 +1347,34 @@ class MainActivity : Activity() {
                 if (phrase.isNotBlank()) {
                     messageField.setText(phrase)
                     sendMessage()
-                } else addChatLine("Gart", "Não consegui entender o áudio. Tente falar de novo.")
+                } else addChatLine("Arth", "Não consegui entender o áudio. Tente falar de novo.")
             }
+            304 -> {
+                val uri = data?.data ?: return
+                val name = queryFileName(uri)
+                Toast.makeText(this, "Importando modelo local…", Toast.LENGTH_SHORT).show()
+                localLlm.importModelFromUri(uri, name) { ok, msg ->
+                    if (ok) {
+                        Toast.makeText(this, "Modelo importado! Carregando…", Toast.LENGTH_SHORT).show()
+                        localLlm.loadModel(msg, localSystemPrompt()) { _, loadMsg ->
+                            updateKeyStatus()
+                            Toast.makeText(this, loadMsg, Toast.LENGTH_SHORT).show()
+                        }
+                    } else {
+                        Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun queryFileName(uri: Uri): String? {
+        return try {
+            contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            }
+        } catch (_: Exception) {
+            null
         }
     }
 
@@ -1323,7 +1470,7 @@ class MainActivity : Activity() {
             addView(themeRow)
         }
         UiTheme.dialogBuilder(this)
-            .setTitle("Preferências do Gart")
+            .setTitle("Preferências do Arth")
             .setMessage("Esse nome fica salvo somente neste aparelho para personalizar as respostas.")
             .setView(wrap)
             .setNegativeButton("Cancelar", null)
@@ -1340,6 +1487,7 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         textToSpeech?.stop()
         textToSpeech?.shutdown()
+        localLlm.shutdown()
         super.onDestroy()
         CloudSync.stop()
     }
@@ -1414,13 +1562,261 @@ class MainActivity : Activity() {
     }
 
     private fun updateKeyStatus() {
-        if (apiKey.isBlank()) {
-            keyStatus.text = "● Groq não configurada"
-            keyStatus.setTextColor(UiTheme.warning)
+        if (!::keyStatus.isInitialized) return
+        if (useLocalAi) {
+            modeToggleBtn.text = "Local"
+            primaryBarBtn.text = "Modelos"
+            secondaryBarBtn.text = if (sending && localLlm.isBusy) "Parar" else "Novo"
+            when {
+                localLlm.isLoading -> {
+                    keyStatus.text = "● Carregando IA local…"
+                    keyStatus.setTextColor(UiTheme.primary)
+                }
+                localLlm.isReady -> {
+                    keyStatus.text = "● Offline · ${localLlm.activeModelLabel()}"
+                    keyStatus.setTextColor(UiTheme.success)
+                }
+                localLlm.getActiveModelPath() != null -> {
+                    keyStatus.text = "● IA Local · toque em Modelos"
+                    keyStatus.setTextColor(UiTheme.warning)
+                }
+                else -> {
+                    keyStatus.text = "● IA Local · baixe um modelo"
+                    keyStatus.setTextColor(UiTheme.warning)
+                }
+            }
         } else {
-            keyStatus.text = "● Groq protegida · GPT-OSS 20B"
-            keyStatus.setTextColor(UiTheme.success)
+            modeToggleBtn.text = "Groq"
+            primaryBarBtn.text = "Chave"
+            secondaryBarBtn.text = "Testar"
+            if (apiKey.isBlank()) {
+                keyStatus.text = "● Groq não configurada"
+                keyStatus.setTextColor(UiTheme.warning)
+            } else {
+                keyStatus.text = "● Groq protegida · GPT-OSS 20B"
+                keyStatus.setTextColor(UiTheme.success)
+            }
         }
+    }
+
+    private fun toggleAiMode() {
+        if (sending) {
+            Toast.makeText(this, "Aguarde a resposta atual terminar.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        useLocalAi = !useLocalAi
+        getSharedPreferences("arth_local_ai", MODE_PRIVATE).edit().putBoolean("use_local_ai", useLocalAi).apply()
+        updateKeyStatus()
+        if (useLocalAi) {
+            Toast.makeText(this, "Modo IA Local (offline) ativado", Toast.LENGTH_SHORT).show()
+            if (!localLlm.isReady && !localLlm.isLoading) {
+                val path = localLlm.getActiveModelPath()
+                if (path != null) {
+                    localLlm.loadModel(path, localSystemPrompt()) { _, _ -> updateKeyStatus() }
+                } else {
+                    showLocalModelsDialog()
+                }
+            }
+        } else {
+            Toast.makeText(this, "Modo Nuvem (Groq) ativado", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun onSecondaryBarClick() {
+        if (!useLocalAi) {
+            testApiConnection()
+            return
+        }
+        if (sending && localLlm.isBusy) {
+            localLlm.cancelGeneration()
+            Toast.makeText(this, "Interrompendo resposta…", Toast.LENGTH_SHORT).show()
+            return
+        }
+        localLlm.resetConversation(localSystemPrompt()) {
+            Toast.makeText(this, "Contexto local reiniciado", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun showLocalModelsDialog() {
+        val scroll = ScrollView(this)
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(10), dp(18), dp(10))
+        }
+
+        val backendRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(10))
+        }
+        backendRow.addView(UiTheme.label(this, "Processador:", 13f, UiTheme.textPrimary, true), LinearLayout.LayoutParams(0, -2, 1f))
+        val currentBackend = localLlm.getPreferredBackend()
+        val cpuBtn = UiTheme.button(
+            this, "CPU",
+            if (currentBackend == "CPU") UiTheme.surfaceMuted else UiTheme.surfaceNeutral,
+            if (currentBackend == "CPU") UiTheme.primary else UiTheme.textSecondary,
+            10, if (currentBackend == "CPU") UiTheme.borderAccent else UiTheme.border
+        ) {
+            localLlm.setPreferredBackend("CPU")
+            Toast.makeText(this, "CPU selecionada (recargando se ativo)", Toast.LENGTH_SHORT).show()
+            localLlm.getActiveModelPath()?.let { path ->
+                localLlm.loadModel(path, localSystemPrompt(), preferGpu = false) { _, msg ->
+                    updateKeyStatus()
+                    Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        val gpuBtn = UiTheme.button(
+            this, "GPU",
+            if (currentBackend == "GPU") UiTheme.surfaceMuted else UiTheme.surfaceNeutral,
+            if (currentBackend == "GPU") UiTheme.primary else UiTheme.textSecondary,
+            10, if (currentBackend == "GPU") UiTheme.borderAccent else UiTheme.border
+        ) {
+            localLlm.setPreferredBackend("GPU")
+            Toast.makeText(this, "GPU selecionada (com fallback automático para CPU)", Toast.LENGTH_SHORT).show()
+            localLlm.getActiveModelPath()?.let { path ->
+                localLlm.loadModel(path, localSystemPrompt(), preferGpu = true) { _, msg ->
+                    updateKeyStatus()
+                    Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        backendRow.addView(cpuBtn, LinearLayout.LayoutParams(-2, dp(32)))
+        backendRow.addView(gpuBtn, LinearLayout.LayoutParams(-2, dp(32)).apply { leftMargin = dp(6) })
+        body.addView(backendRow)
+
+        val progressLabel = UiTheme.label(this, "", 12f, UiTheme.primary, true).apply {
+            visibility = View.GONE
+            setPadding(0, 0, 0, dp(8))
+        }
+        body.addView(progressLabel)
+
+        var dialogRef: AlertDialog? = null
+
+        LocalLlmManager.CATALOG.forEach { spec ->
+            val downloaded = localLlm.isCatalogModelDownloaded(spec)
+            val file = java.io.File(localLlm.modelsDir(), spec.fileName)
+            val isActive = localLlm.getActiveModelPath() == file.absolutePath
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = UiTheme.rounded(
+                    this@MainActivity,
+                    if (isActive) UiTheme.surfaceMuted else UiTheme.surfaceNeutral,
+                    14,
+                    if (isActive) UiTheme.borderAccent else UiTheme.border,
+                    1
+                )
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+            }
+            card.addView(UiTheme.label(this, "${spec.name} · ${spec.sizeLabel}", 13.5f, UiTheme.textPrimary, true))
+            card.addView(UiTheme.label(this, spec.description, 12f, UiTheme.textSecondary, false).apply {
+                setPadding(0, dp(3), 0, dp(8))
+            })
+
+            val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            if (downloaded) {
+                val useBtn = UiTheme.primaryButton(this, if (isActive && localLlm.isReady) "Ativo" else "Carregar", 10) {
+                    progressLabel.visibility = View.VISIBLE
+                    progressLabel.text = "Carregando ${spec.name}…"
+                    localLlm.loadModel(file.absolutePath, localSystemPrompt()) { ok, msg ->
+                        updateKeyStatus()
+                        progressLabel.text = msg
+                        if (ok) {
+                            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                            dialogRef?.dismiss()
+                        }
+                    }
+                }
+                actions.addView(useBtn, LinearLayout.LayoutParams(0, dp(34), 1f))
+                val delBtn = UiTheme.button(this, "Apagar", UiTheme.surface, UiTheme.danger, 10, UiTheme.border) {
+                    localLlm.deleteModel(file) {
+                        updateKeyStatus()
+                        dialogRef?.dismiss()
+                        showLocalModelsDialog()
+                    }
+                }
+                actions.addView(delBtn, LinearLayout.LayoutParams(-2, dp(34)).apply { leftMargin = dp(6) })
+            } else {
+                val dlBtn = UiTheme.primaryButton(this, "Baixar (${spec.sizeLabel})", 10) {
+                    if (localLlm.isDownloading) {
+                        localLlm.cancelDownload()
+                        return@primaryButton
+                    }
+                    progressLabel.visibility = View.VISIBLE
+                    progressLabel.text = "Iniciando download de ${spec.name}…"
+                    localLlm.downloadModel(
+                        spec = spec,
+                        onProgress = { got, total ->
+                            val gotMb = got / (1024f * 1024f)
+                            val pct = if (total > 0) ((got * 100) / total).toInt() else -1
+                            progressLabel.text = if (pct >= 0) {
+                                String.format(Locale.US, "Baixando %s: %d%% (%.1f MB)", spec.name, pct, gotMb)
+                            } else {
+                                String.format(Locale.US, "Baixando %s: %.1f MB", spec.name, gotMb)
+                            }
+                        },
+                        onFinished = { ok, msg ->
+                            if (ok) {
+                                progressLabel.text = "Download concluído! Carregando modelo…"
+                                localLlm.loadModel(msg, localSystemPrompt()) { loadOk, loadMsg ->
+                                    updateKeyStatus()
+                                    progressLabel.text = loadMsg
+                                    if (loadOk) {
+                                        Toast.makeText(this, "Arth pronto offline!", Toast.LENGTH_SHORT).show()
+                                        dialogRef?.dismiss()
+                                    }
+                                }
+                            } else {
+                                progressLabel.text = msg
+                            }
+                        }
+                    )
+                }
+                actions.addView(dlBtn, LinearLayout.LayoutParams(-1, dp(34)))
+            }
+            card.addView(actions)
+            body.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+        }
+
+        // Custom imported models
+        val customFiles = localLlm.listDownloadedModels().filter { f -> LocalLlmManager.CATALOG.none { it.fileName == f.name } }
+        customFiles.forEach { file ->
+            val isActive = localLlm.getActiveModelPath() == file.absolutePath
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = UiTheme.rounded(this@MainActivity, if (isActive) UiTheme.surfaceMuted else UiTheme.surfaceNeutral, 12, UiTheme.border, 1)
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+            }
+            card.addView(UiTheme.label(this, file.name, 12.5f, UiTheme.textPrimary, true), LinearLayout.LayoutParams(0, -2, 1f))
+            card.addView(UiTheme.primaryButton(this, "Usar", 10) {
+                localLlm.loadModel(file.absolutePath, localSystemPrompt()) { ok, msg ->
+                    updateKeyStatus()
+                    Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                    if (ok) dialogRef?.dismiss()
+                }
+            }, LinearLayout.LayoutParams(-2, dp(32)))
+            body.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        }
+
+        scroll.addView(body)
+        dialogRef = UiTheme.dialogBuilder(this)
+            .setTitle("Modelos de IA Local (Arth)")
+            .setMessage("Os modelos rodam 100% no seu celular, sem internet e sem precisar de chave API.")
+            .setView(scroll)
+            .setNeutralButton("Importar .litertlm") { _, _ ->
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                }
+                try {
+                    startActivityForResult(intent, 304)
+                } catch (_: Exception) {
+                    Toast.makeText(this, "Não foi possível abrir o seletor de arquivos.", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton("Fechar", null)
+            .show()
     }
 
     private fun loadMessages(): JSONArray {
@@ -1469,12 +1865,12 @@ class MainActivity : Activity() {
         }
         for (i in 1 until messages.length()) {
             val message = messages.optJSONObject(i) ?: continue
-            val who = if (message.optString("role") == "user") "Você" else "Gart"
+            val who = if (message.optString("role") == "user") "Você" else "Arth"
             addChatLine(who, message.optString("content"))
         }
     }
 
-    private fun addChatLine(who: String, text: String) {
+    private fun addChatLine(who: String, text: String): TextView {
         val mine = who == "Você"
         val bubble = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1486,9 +1882,13 @@ class MainActivity : Activity() {
                 if (mine) Color.TRANSPARENT else UiTheme.border
             )
         }
+        val bodyView = UiTheme.label(this, text, 14.5f, if (mine) Color.WHITE else UiTheme.textPrimary, false).apply {
+            setPadding(0, dp(4), 0, 0)
+            setTextIsSelectable(true)
+        }
         val topRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         topRow.addView(
-            UiTheme.label(this, if (mine) "Você" else "Gart", 11f, if (mine) Color.rgb(199, 210, 254) else UiTheme.primary, true),
+            UiTheme.label(this, if (mine) "Você" else "Arth", 11f, if (mine) Color.rgb(199, 210, 254) else UiTheme.primary, true),
             LinearLayout.LayoutParams(0, -2, 1f)
         )
         if (!mine) {
@@ -1496,17 +1896,14 @@ class MainActivity : Activity() {
                 setPadding(dp(8), dp(2), dp(4), dp(2))
                 setOnClickListener {
                     val clip = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-                    clip.setPrimaryClip(ClipData.newPlainText("Gart", text))
+                    clip.setPrimaryClip(ClipData.newPlainText("Arth", bodyView.text))
                     Toast.makeText(this@MainActivity, "Resposta copiada", Toast.LENGTH_SHORT).show()
                 }
             }
             topRow.addView(copy)
         }
         bubble.addView(topRow)
-        bubble.addView(UiTheme.label(this, text, 14.5f, if (mine) Color.WHITE else UiTheme.textPrimary, false).apply {
-            setPadding(0, dp(4), 0, 0)
-            setTextIsSelectable(true)
-        })
+        bubble.addView(bodyView)
 
         val params = LinearLayout.LayoutParams(
             if (mine) (resources.displayMetrics.widthPixels * 0.80f).toInt() else (resources.displayMetrics.widthPixels * 0.90f).toInt(),
@@ -1517,6 +1914,7 @@ class MainActivity : Activity() {
         }
         chatLines.addView(bubble, params)
         chatScroll.post { chatScroll.fullScroll(View.FOCUS_DOWN) }
+        return bodyView
     }
 
     private fun addWelcomeSuggestions() {
@@ -1526,7 +1924,7 @@ class MainActivity : Activity() {
             background = UiTheme.gradient(this@MainActivity, UiTheme.primary, UiTheme.accent, 22)
             setPadding(dp(20), dp(24), dp(20), dp(24))
         }
-        welcome.addView(UiTheme.label(this, "Olá! Eu sou o Gart", 22f, Color.WHITE, true).apply { gravity = Gravity.CENTER })
+        welcome.addView(UiTheme.label(this, "Olá! Eu sou o Arth", 22f, Color.WHITE, true).apply { gravity = Gravity.CENTER })
         welcome.addView(UiTheme.label(
             this,
             "Peça slides, PDFs, documentos Word, planilhas, lembretes ou tire dúvidas.",
@@ -1634,7 +2032,7 @@ class MainActivity : Activity() {
         UiTheme.dialogBuilder(this).setTitle("Novo lembrete").setView(wrap)
             .setNegativeButton("Cancelar", null)
             .setPositiveButton("Salvar") { _, _ ->
-                val title = titleInput.text.toString().trim().ifBlank { "Lembrete do Gart" }
+                val title = titleInput.text.toString().trim().ifBlank { "Lembrete do Arth" }
                 val whenEvent = Calendar.getInstance().apply { set(year, month, day, hour, minute, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
                 if (whenEvent <= System.currentTimeMillis()) {
                     UiTheme.dialogBuilder(this).setMessage("Escolha um horário futuro.").setPositiveButton("OK", null).show()
@@ -1720,8 +2118,8 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val manager = getSystemService(NOTIFICATION_SERVICE) as android.app.NotificationManager
             manager.createNotificationChannel(
-                android.app.NotificationChannel("gart_reminders", "Lembretes do GART", android.app.NotificationManager.IMPORTANCE_HIGH).apply {
-                    description = "Alertas da agenda do GART"
+                android.app.NotificationChannel("gart_reminders", "Lembretes do Arth", android.app.NotificationManager.IMPORTANCE_HIGH).apply {
+                    description = "Alertas da agenda do Arth"
                     enableVibration(true)
                     vibrationPattern = longArrayOf(0, 300, 150, 300)
                 }

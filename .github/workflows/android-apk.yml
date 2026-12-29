@@ -1,4 +1,4 @@
-name: Gerar APK do GART
+name: Gerar APK do Arth
 
 on:
   push:
@@ -33,21 +33,21 @@ jobs:
           gradle-version: '8.10.2'
       - name: Compilar APK Android
         run: gradle --no-daemon :app:assembleDebug
-      - name: Preparar Gart.apk
-        run: cp app/build/outputs/apk/debug/app-debug.apk Gart.apk
+      - name: Preparar Arth.apk
+        run: cp app/build/outputs/apk/debug/app-debug.apk Arth.apk
       - name: Guardar APK como artefato
         uses: actions/upload-artifact@v4
         with:
-          name: GART-apk-debug
-          path: Gart.apk
+          name: Arth-apk-debug
+          path: Arth.apk
           if-no-files-found: error
           retention-days: 14
-      - name: Publicar Gart.apk no Release oficial (latest)
+      - name: Publicar Arth.apk no Release oficial (latest)
         if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           if ! gh release view latest >/dev/null 2>&1; then
-            gh release create latest --title "GART — Versão mais recente" --notes "Downloads oficiais diretos do Ecossistema GART (Android APK e Windows Gart.exe). Atualizado automaticamente a cada build na main." --latest
+            gh release create latest --title "Arth — Versão mais recente" --notes "Downloads oficiais diretos do Arth (Android APK) e versão Desktop. Atualizado automaticamente a cada build na main." --latest
           fi
-          gh release upload latest Gart.apk --clobber
+          gh release upload latest Arth.apk --clobber

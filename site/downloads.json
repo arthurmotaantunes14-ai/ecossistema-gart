@@ -3,11 +3,11 @@
   "updatedAt": "2026-12-27T13:56:00Z",
   "groqKeysUrl": "https://console.groq.com/keys",
   "android": {
-    "version": "0.8.1",
-    "fileName": "Gart.apk",
+    "version": "0.9.0",
+    "fileName": "Arth.apk",
     "sizeMB": "9.1 MB",
     "updatedAt": "2026-12-24T22:54:52Z",
-    "downloadUrl": "https://github.com/arthurmotaantunes14-ai/ecossistema-gart/releases/latest/download/Gart.apk"
+    "downloadUrl": "https://github.com/arthurmotaantunes14-ai/ecossistema-gart/releases/latest/download/Arth.apk"
   },
   "windows": {
     "version": "Desktop",

@@ -59,7 +59,7 @@ object ReminderScheduler {
         val id = event.optString("id")
         val intent = Intent(context, ReminderReceiver::class.java).apply {
             putExtra("event_id", id)
-            putExtra("event_title", event.optString("title", "GART lembrete"))
+            putExtra("event_title", event.optString("title", "Arth lembrete"))
         }
         val pending = PendingIntent.getBroadcast(
             context, id.hashCode(), intent,

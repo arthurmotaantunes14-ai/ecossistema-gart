@@ -1,0 +1,22 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Indigo rounded background -->
+    <path
+        android:fillColor="#4F46E5"
+        android:pathData="M0,0h108v108h-108z" />
+    <!-- Subtle inner glow circle -->
+    <path
+        android:fillColor="#6366F1"
+        android:pathData="M54,12a42,42 0,1 0,0 84a42,42 0,1 0,0 -84z" />
+    <!-- Stylized A for Arth -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,23L27,82h13.5l5.4,-13h16.2l5.4,13H81L54,23zM49.5,58L54,46.5L58.5,58H49.5z" />
+    <!-- Mint/cyan spark dot for AI -->
+    <path
+        android:fillColor="#A5F3E7"
+        android:pathData="M54,14m-4.5,0a4.5,4.5 0,1 0,9 0a4.5,4.5 0,1 0,-9 0" />
+</vector>

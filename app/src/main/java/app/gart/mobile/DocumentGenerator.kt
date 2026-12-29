@@ -59,7 +59,7 @@ data class GeneratedDoc(
             if (path.isBlank()) return null
             return GeneratedDoc(
                 id = obj.optString("id").ifBlank { UUID.randomUUID().toString() },
-                title = obj.optString("title").ifBlank { "Documento Gart" },
+                title = obj.optString("title").ifBlank { "Documento Arth" },
                 fileName = obj.optString("fileName").ifBlank { File(path).name },
                 format = obj.optString("format").ifBlank { "txt" },
                 mimeType = obj.optString("mimeType").ifBlank { "application/octet-stream" },
@@ -147,9 +147,9 @@ object DocumentGenerator {
         rawContent: String
     ): GeneratedDoc {
         val fmt = format.lowercase(Locale.ROOT).trim().removePrefix(".")
-        val cleanTitle = title.trim().ifBlank { "Documento Gart" }.take(100)
+        val cleanTitle = title.trim().ifBlank { "Documento Arth" }.take(100)
         val cleanSub = subtitle.trim().ifBlank {
-            "Gerado pelo Gart em ${SimpleDateFormat("dd/MM/yyyy", Locale("pt", "BR")).format(Date())}"
+            "Gerado pelo Arth em ${SimpleDateFormat("dd/MM/yyyy", Locale("pt", "BR")).format(Date())}"
         }
         val slug = slugify(cleanTitle)
         val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
@@ -222,20 +222,20 @@ object DocumentGenerator {
                 val values = ContentValues().apply {
                     put(MediaStore.Downloads.DISPLAY_NAME, fileName)
                     put(MediaStore.Downloads.MIME_TYPE, mime)
-                    put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/GART")
+                    put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/Arth")
                 }
                 val resolver = context.contentResolver
                 val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
                 if (uri != null) {
                     resolver.openOutputStream(uri)?.use { it.write(bytes) }
-                    publicLocation = "Downloads/GART/$fileName"
+                    publicLocation = "Downloads/Arth/$fileName"
                 }
             } catch (_: Exception) { }
         } else {
             try {
-                val extDir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS), "GART").apply { mkdirs() }
+                val extDir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS), "Arth").apply { mkdirs() }
                 File(extDir, fileName).writeBytes(bytes)
-                publicLocation = "Documentos/GART/$fileName"
+                publicLocation = "Documentos/Arth/$fileName"
             } catch (_: Exception) { }
         }
 
@@ -269,7 +269,7 @@ object DocumentGenerator {
             .lowercase(Locale.ROOT)
             .replace(Regex("[^a-z0-9]+"), "_")
             .trim('_')
-        return normalized.ifBlank { "gart_doc" }.take(32)
+        return normalized.ifBlank { "arth_doc" }.take(32)
     }
 
     // =========================================================================
@@ -412,7 +412,7 @@ object DocumentGenerator {
 
         fun drawFooter(c: Canvas, num: Int) {
             c.drawLine(margin, pageH - 42f, pageW - margin, pageH - 42f, rulePaint)
-            c.drawText("Gerado pelo Gart · Página $num", margin, pageH - 26f, footerPaint)
+            c.drawText("Gerado pelo Arth · Página $num", margin, pageH - 26f, footerPaint)
         }
 
         fun newPage() {
@@ -640,13 +640,13 @@ object DocumentGenerator {
       ${rectShape(3, 950000, 4650000, 2400000, 90000, "38BDF8")}
       ${textShape(4, 950000, 1800000, 10200000, 1900000, listOf(title), 42, "FFFFFF", true)}
       ${textShape(5, 950000, 3850000, 9600000, 700000, listOf(subtitle), 20, "C7D2FE", false)}
-      ${textShape(6, 950000, 5950000, 5000000, 450000, listOf("GART · Apresentação gerada por IA"), 13, "818CF8", true)}
+      ${textShape(6, 950000, 5950000, 5000000, 450000, listOf("Arth · Apresentação gerada por IA"), 13, "818CF8", true)}
     </p:spTree>
   </p:cSld>
 </p:sld>"""
 
     private fun buildContentSlideXml(slide: SlideData, number: Int, total: Int): String {
-        val bulletLines = slide.bullets.map { "•  $it" }.ifEmpty { listOf("Conteúdo gerado pelo Gart") }
+        val bulletLines = slide.bullets.map { "•  $it" }.ifEmpty { listOf("Conteúdo gerado pelo Arth") }
         return """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
   <p:cSld>
@@ -657,7 +657,7 @@ object DocumentGenerator {
       ${rectShape(3, 720000, 1520000, 10752000, 32000, "CBD5E1")}
       ${textShape(4, 720000, 480000, 10752000, 920000, listOf(slide.title), 28, "0F172A", true)}
       ${textShape(5, 720000, 1850000, 10752000, 4200000, bulletLines, 19, "334155", false)}
-      ${textShape(6, 720000, 6280000, 6000000, 380000, listOf("GART"), 11, "64748B", true)}
+      ${textShape(6, 720000, 6280000, 6000000, 380000, listOf("Arth"), 11, "64748B", true)}
       ${textShape(7, 9472000, 6280000, 2000000, 380000, listOf("$number / $total"), 11, "64748B", false, "r")}
     </p:spTree>
   </p:cSld>
@@ -791,7 +791,7 @@ function render(){
   el.innerHTML = s.cover
     ? '<h1>'+esc(s.title)+'</h1><p>'+esc(s.subtitle)+'</p>'
     : '<h1>'+esc(s.title)+'</h1><ul>'+(s.bullets||[]).map(b=>'<li>'+esc(b)+'</li>').join('')+'</ul>';
-  document.getElementById('counter').textContent = 'Gart · Slide '+(idx+1)+' de '+slides.length;
+  document.getElementById('counter').textContent = 'Arth · Slide '+(idx+1)+' de '+slides.length;
   document.getElementById('prog').style.width = (((idx+1)/slides.length)*100)+'%';
 }
 function go(d){ idx = Math.max(0, Math.min(slides.length-1, idx+d)); render(); }
