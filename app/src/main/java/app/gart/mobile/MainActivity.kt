@@ -1199,9 +1199,19 @@ class MainActivity : Activity() {
         updateKeyStatus()
 
         val runInference = {
-            val promptWithContext = if (mentionsAgenda(prompt)) {
-                val agendaInfo = AgendaStore.contextForPrompt(this)
-                if (agendaInfo.isNotBlank()) "$agendaInfo\n\nPergunta do usuário: $prompt" else prompt
+            val lower = prompt.lowercase(Locale.ROOT)
+            val asksAgenda = listOf("agenda", "lembrete", "compromisso", "evento", "hoje", "amanhã", "amanha").any { lower.contains(it) }
+            val promptWithContext = if (asksAgenda) {
+                val items = AgendaStore.all(this)
+                if (items.isNotEmpty()) {
+                    val df = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale("pt", "BR"))
+                    val listText = items.take(10).joinToString("\n") { ev ->
+                        "- ${ev.optString("title")} (${df.format(Date(ev.optLong("time")))})"
+                    }
+                    "Agenda local do usuário:\n$listText\n\nPergunta do usuário: $prompt"
+                } else {
+                    prompt
+                }
             } else {
                 prompt
             }
