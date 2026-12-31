@@ -5,13 +5,15 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+from pathlib import Path
 from typing import Callable
 
 from dotenv import load_dotenv
 from google.antigravity import Agent, LocalAgentConfig, types
 from google.antigravity.hooks import hooks, policy
 
-from .cowork import build_cowork_tools, get_cowork_dir
+from .cowork import build_cowork_tools, format_folder_listing, get_cowork_dir
+from .mcp_config import build_mcp_servers
 from .models import (
     ROSTER_BY_ID,
     TEAM_ROSTER,
@@ -51,9 +53,23 @@ class AntigravityTeam:
     ) -> None:
         load_dotenv()
         self.on_event = on_event
-        self.workspace_dir = workspace_dir or os.getcwd()
+        self.workspace_dir = str(Path(workspace_dir or os.getcwd()).resolve())
+        self.cowork_dir = str(get_cowork_dir(self.workspace_dir))
+        self.authorized_folders: list[str] = [self.workspace_dir, self.cowork_dir]
         self.demo = demo
         self._active_tasks: set[asyncio.Task[None]] = set()
+
+    def authorize_folder(self, folder_path: str) -> tuple[bool, str]:
+        """Authorize a folder on the computer for agents to inspect and modify."""
+        target = Path(folder_path).expanduser().resolve()
+        if not target.exists():
+            return False, f"Pasta não encontrada: {target}"
+        if not target.is_dir():
+            return False, f"Este caminho não é uma pasta: {target}"
+        target_str = str(target)
+        if target_str not in self.authorized_folders:
+            self.authorized_folders.append(target_str)
+        return True, format_folder_listing(target)
 
     def _emit(
         self,
@@ -134,13 +150,18 @@ class AntigravityTeam:
         response_schema: type | None = None,
     ) -> LocalAgentConfig:
         """Build a LocalAgentConfig with AntiGravity identity and live hooks."""
-        cowork_dir = get_cowork_dir(self.workspace_dir)
+        mcp_servers = build_mcp_servers()
+        mcp_names = ", ".join(s.name for s in mcp_servers) if mcp_servers else "nenhum conectado"
+        folders_text = ", ".join(self.authorized_folders)
         workspace_context = (
             f"{profile.identity}\n\n"
             f"Diretório de trabalho atual: {self.workspace_dir}.\n"
-            f"Pasta paralela Co-Work (para criar arquivos/projetos novos para o usuário ver): {cowork_dir}.\n"
-            "Quando criar entregáveis visuais, vídeos, HTML, documentos ou arquivos paralelos para o usuário acompanhar, "
-            "use `criar_arquivo_cowork(..., abrir_na_tela=True)` ou `abrir_na_tela(...)` para abrir direto na tela dele em tempo real.\n"
+            f"Pasta paralela Co-Work: {self.cowork_dir}.\n"
+            f"Pastas autorizadas para ler/alterar/criar arquivos: {folders_text}.\n"
+            f"Conectores MCP ativos: {mcp_names}.\n"
+            "Você tem ferramentas para listar pastas (`listar_pasta`), criar/alterar arquivos (`criar_arquivo_cowork`), "
+            "e abrir arquivos, pastas, URLs no navegador ou aplicativos instalados (`abrir_na_tela`).\n"
+            "Quando criar algo para o usuário ver (vídeo, HTML, app, documento), abra automaticamente na tela com `abrir_na_tela=True`.\n"
             "Seja conciso, direto e mostre evidências reais quando usar ferramentas."
         )
         api_key = get_api_key()
@@ -149,6 +170,7 @@ class AntigravityTeam:
             if profile.id == "prompter"
             else build_cowork_tools(
                 self.workspace_dir,
+                authorized_folders=self.authorized_folders,
                 on_opened=lambda path: self._emit(
                     profile.id,
                     "tool",
@@ -163,6 +185,8 @@ class AntigravityTeam:
                 identity=workspace_context
             ),
             tools=custom_tools or None,
+            mcp_servers=mcp_servers or None,
+            workspaces=self.authorized_folders,
             response_schema=response_schema,
             policies=[policy.allow_all()],
             hooks=self._build_hooks(profile.id),

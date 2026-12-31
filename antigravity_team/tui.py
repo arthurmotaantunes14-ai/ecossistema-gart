@@ -98,6 +98,7 @@ class TeamDashboardApp(App[None]):
         Binding("f1", "show_all_logs", "Mostrar Todos"),
         Binding("f2", "clear_logs", "Limpar Logs"),
         Binding("f3", "open_cowork_folder", "Abrir Co-Work"),
+        Binding("f4", "list_folders", "Ver Pastas"),
         Binding("ctrl+c", "quit", "Sair"),
     ]
 
@@ -128,7 +129,7 @@ class TeamDashboardApp(App[None]):
                 yield Static("📡 Atividade Ao Vivo dos Agentes [Filtro: TODOS]", id="logs-title")
                 yield RichLog(id="activity-log", wrap=True, markup=True)
         yield Input(
-            placeholder="Peça algo curto pro Prompter (ex: 'resume o readme' ou 'acha bugs no GART.py')...",
+            placeholder="Pedido curto pro Prompter... ou /pasta <caminho>, /mcp, /abrir <app|url>, /ajuda",
             id="prompt-input",
         )
         yield Footer()
@@ -174,18 +175,22 @@ class TeamDashboardApp(App[None]):
         self.query_one("#prompt-input", Input).focus()
 
     def _refresh_status_bar(self) -> None:
+        from .mcp_config import build_mcp_servers
+
         active = sum(
             1
             for rt in self.runtime.values()
             if rt.state in (AgentState.ENHANCING, AgentState.THINKING, AgentState.WORKING, AgentState.TOOL)
         )
         total_tokens = sum(rt.tokens for rt in self.runtime.values())
+        mcp_count = len(build_mcp_servers())
+        folders_count = len(self.team.authorized_folders)
         mode = "[bold yellow]DEMO[/]" if self.demo else "[bold green]LIVE GEMINI[/]"
         bar = self.query_one("#status-bar", Static)
         bar.update(
-            f"Modo: {mode}  |  Agentes ativos: [bold cyan]{active}/10[/]  |  "
-            f"Tokens totais: [bold magenta]{total_tokens}[/]  |  "
-            f"[dim]F1: Ver todos os logs • F2: Limpar[/]"
+            f"Modo: {mode}  |  Ativos: [bold cyan]{active}/10[/]  |  "
+            f"MCPs: [bold blue]{mcp_count}[/]  |  Pastas: [bold green]{folders_count}[/]  |  "
+            f"Tokens: [bold magenta]{total_tokens}[/]"
         )
 
     def _update_table_row(self, agent_id: str) -> None:
@@ -280,9 +285,96 @@ class TeamDashboardApp(App[None]):
             return
         event.input.value = ""
 
+        if short_text.startswith("/"):
+            self._handle_slash_command(short_text)
+            return
+
         prompter_log = self.query_one("#prompter-log", RichLog)
         prompter_log.write(f"\n[bold white]Você (input curto):[/] {short_text}")
         asyncio.create_task(self.team.submit_user_input(short_text))
+
+    def _handle_slash_command(self, cmd: str) -> None:
+        from pathlib import Path
+        from .cowork import format_folder_listing, open_path_on_screen
+        from .mcp_config import add_http_mcp, add_stdio_mcp, enable_github_mcp, load_mcp_raw
+
+        activity_log = self.query_one("#activity-log", RichLog)
+        parts = cmd.split()
+        op = parts[0].lower()
+
+        if op == "/ajuda":
+            activity_log.write(
+                Panel(
+                    "[bold cyan]/pasta[/] — mostra todas as pastas autorizadas e o que tem dentro\n"
+                    "[bold cyan]/pasta C:\\caminho[/] — autoriza uma pasta do seu PC para os agentes alterarem\n"
+                    "[bold cyan]/abrir <app|arquivo|url>[/] — abre aplicativo, pasta, arquivo ou site na tela\n"
+                    "[bold cyan]/mcp[/] — lista conectores MCP\n"
+                    "[bold cyan]/mcp github [token][/] — ativa o conector MCP do GitHub\n"
+                    "[bold cyan]/mcp add <nome> <url_http>[/] — conecta um MCP HTTP\n"
+                    "[bold cyan]/mcp stdio <nome> <cmd> [args...][/] — conecta um MCP Stdio",
+                    title="💡 Comandos Rápidos",
+                    border_style="cyan",
+                )
+            )
+            return
+
+        if op == "/pasta":
+            arg = cmd[len("/pasta"):].strip().strip('"')
+            if not arg:
+                self.action_list_folders()
+                return
+            ok, msg = self.team.authorize_folder(arg)
+            style = "green" if ok else "red"
+            activity_log.write(
+                Panel(msg, title=f"📁 Pasta {'Autorizada' if ok else 'Erro'}", border_style=style)
+            )
+            self._refresh_status_bar()
+            return
+
+        if op == "/abrir":
+            target = cmd[len("/abrir"):].strip().strip('"')
+            if not target:
+                activity_log.write("[red]Use: /abrir <arquivo, pasta, app ou url>[/]")
+                return
+            ok, msg = open_path_on_screen(target)
+            style = "green" if ok else "red"
+            activity_log.write(f"[bold {style}]🖥️ {msg}[/]")
+            return
+
+        if op == "/mcp":
+            if len(parts) == 1:
+                servers = load_mcp_raw()
+                lines = []
+                for s in servers:
+                    status = "[green]ATIVO[/]" if s.get("enabled") else "[dim]DESATIVADO[/]"
+                    lines.append(f"• [bold]{s.get('name')}[/] ({s.get('transport', 'stdio')}) — {status}")
+                activity_log.write(
+                    Panel("\n".join(lines) or "Nenhum conector MCP configurado.", title="🔌 Conectores MCP", border_style="blue")
+                )
+                return
+
+            sub = parts[1].lower()
+            if sub == "github":
+                token = parts[2] if len(parts) >= 3 else None
+                msg = enable_github_mcp(token)
+                activity_log.write(f"[bold green]🔌 {msg}[/]")
+                self._refresh_status_bar()
+                return
+            if sub == "add" and len(parts) >= 4:
+                msg = add_http_mcp(parts[2], parts[3], parts[4] if len(parts) >= 5 else None)
+                activity_log.write(f"[bold green]🔌 {msg}[/]")
+                self._refresh_status_bar()
+                return
+            if sub == "stdio" and len(parts) >= 4:
+                msg = add_stdio_mcp(parts[2], parts[3], parts[4:])
+                activity_log.write(f"[bold green]🔌 {msg}[/]")
+                self._refresh_status_bar()
+                return
+
+            activity_log.write("[red]Uso: /mcp | /mcp github [token] | /mcp add <nome> <url> | /mcp stdio <nome> <cmd> [args...][/]")
+            return
+
+        activity_log.write(f"[yellow]Comando desconhecido: {op}. Digite /ajuda para ver os comandos.[/]")
 
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
         agent_id = str(event.row_key.value)
@@ -310,3 +402,13 @@ class TeamDashboardApp(App[None]):
         activity_log = self.query_one("#activity-log", RichLog)
         style = "green" if ok else "red"
         activity_log.write(f"[bold {style}]📂 Co-Work: {msg}[/]")
+
+    def action_list_folders(self) -> None:
+        from pathlib import Path
+        from .cowork import format_folder_listing
+
+        activity_log = self.query_one("#activity-log", RichLog)
+        listings = [format_folder_listing(Path(f)) for f in self.team.authorized_folders]
+        activity_log.write(
+            Panel("\n\n".join(listings), title="📂 Pastas Autorizadas & Conteúdo", border_style="green")
+        )
