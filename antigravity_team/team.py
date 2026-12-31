@@ -24,10 +24,19 @@ from .models import (
 EventCallback = Callable[[TeamEvent], None]
 
 
-def has_gemini_api_key() -> bool:
-    """Return True if GEMINI_API_KEY is available in env or .env."""
+def get_api_key() -> str:
+    """Return the configured API key from env or .env."""
     load_dotenv()
-    return bool(os.environ.get("GEMINI_API_KEY", "").strip())
+    for var in ("GEMINI_API_KEY", "GOOGLE_API_KEY", "VERTEX_API_KEY"):
+        val = os.environ.get(var, "").strip()
+        if val:
+            return val
+    return ""
+
+
+def has_gemini_api_key() -> bool:
+    """Return True if an API key is available in env or .env."""
+    return bool(get_api_key())
 
 
 class AntigravityTeam:
@@ -129,7 +138,11 @@ class AntigravityTeam:
             f"Diretório de trabalho atual: {self.workspace_dir}. "
             "Seja conciso, direto e mostre evidências reais quando usar ferramentas."
         )
+        api_key = get_api_key()
+        is_express = api_key.startswith("AQ.")
         return LocalAgentConfig(
+            vertex=is_express,
+            api_key=api_key or None,
             system_instructions=types.TemplatedSystemInstructions(
                 identity=workspace_context
             ),
