@@ -139,9 +139,7 @@ class AntigravityTeam:
             "Seja conciso, direto e mostre evidências reais quando usar ferramentas."
         )
         api_key = get_api_key()
-        is_express = api_key.startswith("AQ.")
         return LocalAgentConfig(
-            vertex=is_express,
             api_key=api_key or None,
             system_instructions=types.TemplatedSystemInstructions(
                 identity=workspace_context
@@ -393,12 +391,10 @@ async def run_diagnostic_check(workspace_dir: str | None = None) -> None:
         print("Defina com: set GEMINI_API_KEY=sua_chave_aqui")
         return
 
-    is_express = key.startswith("AQ.")
-    print(f"Chave detectada: {key[:6]}... (Express/Vertex={is_express})")
+    print(f"Chave detectada: {key[:6]}...")
     print("Testando conexao com Google Antigravity SDK...")
     try:
         cfg = LocalAgentConfig(
-            vertex=is_express,
             api_key=key,
             policies=[policy.allow_all()],
         )
@@ -407,16 +403,3 @@ async def run_diagnostic_check(workspace_dir: str | None = None) -> None:
             print("Resposta:", await resp.text())
     except Exception as exc:
         print(f"ERRO NA CONEXAO: {type(exc).__name__}: {exc}")
-        if is_express:
-            print("Tentando fallback com vertex=False...")
-            try:
-                cfg2 = LocalAgentConfig(
-                    vertex=False,
-                    api_key=key,
-                    policies=[policy.allow_all()],
-                )
-                async with Agent(config=cfg2) as agent:
-                    resp = await agent.chat("Responda apenas: OK")
-                    print("Resposta (vertex=False):", await resp.text())
-            except Exception as exc2:
-                print(f"ERRO NO FALLBACK: {type(exc2).__name__}: {exc2}")
