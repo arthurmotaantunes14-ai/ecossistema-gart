@@ -1,0 +1,302 @@
+"""Real-time Textual terminal dashboard for the 10-agent AntiGravity team."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from typing import ClassVar
+
+from rich.panel import Panel
+from rich.text import Text
+from textual.app import App, ComposeResult
+from textual.binding import Binding
+from textual.containers import Horizontal, Vertical
+from textual.widgets import DataTable, Footer, Header, Input, RichLog, Static
+
+from .models import ROSTER_BY_ID, TEAM_ROSTER, AgentRuntimeState, AgentState, TeamEvent
+from .team import AntigravityTeam, has_gemini_api_key
+
+STATE_STYLES: dict[AgentState, tuple[str, str]] = {
+    AgentState.IDLE: ("dim white", "IDLE"),
+    AgentState.ENHANCING: ("bold magenta", "MELHORANDO"),
+    AgentState.THINKING: ("bold cyan", "PENSANDO"),
+    AgentState.WORKING: ("bold yellow", "TRABALHANDO"),
+    AgentState.TOOL: ("bold blue", "FERRAMENTA"),
+    AgentState.DONE: ("bold green", "CONCLUÍDO"),
+    AgentState.ERROR: ("bold red", "ERRO"),
+}
+
+
+class TeamDashboardApp(App[None]):
+    """Terminalzinho ao vivo para acompanhar os 10 agentes e enviar pedidos curtos ao Prompter."""
+
+    CSS = """
+    Screen {
+        layout: vertical;
+        background: #0d1117;
+        color: #e6edf3;
+    }
+
+    #status-bar {
+        height: 3;
+        padding: 0 2;
+        background: #161b22;
+        border-bottom: solid #30363d;
+        content-align: left middle;
+    }
+
+    #main-split {
+        height: 1fr;
+    }
+
+    #agents-pane {
+        width: 44%;
+        border-right: solid #30363d;
+        padding: 0 1;
+    }
+
+    #agents-title, #prompter-title, #logs-title {
+        height: 2;
+        padding: 0 1;
+        background: #161b22;
+        color: #79c0ff;
+        text-style: bold;
+        content-align: left middle;
+    }
+
+    #agents-table {
+        height: 1fr;
+        background: #0d1117;
+    }
+
+    #right-pane {
+        width: 56%;
+    }
+
+    #prompter-log {
+        height: 38%;
+        border-bottom: solid #30363d;
+        background: #0d1117;
+        padding: 0 1;
+    }
+
+    #activity-log {
+        height: 1fr;
+        background: #0d1117;
+        padding: 0 1;
+    }
+
+    #prompt-input {
+        dock: bottom;
+        margin: 0 1 1 1;
+        border: tall #58a6ff;
+        background: #161b22;
+    }
+    """
+
+    BINDINGS: ClassVar[list[Binding]] = [
+        Binding("f1", "show_all_logs", "Mostrar Todos"),
+        Binding("f2", "clear_logs", "Limpar Logs"),
+        Binding("ctrl+c", "quit", "Sair"),
+    ]
+
+    def __init__(self, workspace_dir: str | None = None, demo: bool = False) -> None:
+        super().__init__()
+        self.workspace_dir = workspace_dir
+        self.demo = demo
+        self.runtime: dict[str, AgentRuntimeState] = {
+            p.id: AgentRuntimeState(profile=p) for p in TEAM_ROSTER
+        }
+        self.selected_agent_id: str | None = None
+        self.team = AntigravityTeam(
+            on_event=self._on_team_event,
+            workspace_dir=workspace_dir,
+            demo=demo,
+        )
+
+    def compose(self) -> ComposeResult:
+        yield Header(show_clock=True)
+        yield Static(id="status-bar")
+        with Horizontal(id="main-split"):
+            with Vertical(id="agents-pane"):
+                yield Static("🤖 Time AntiGravity (10 Agentes) — clique para filtrar", id="agents-title")
+                yield DataTable(id="agents-table", cursor_type="row")
+            with Vertical(id="right-pane"):
+                yield Static("✨ Prompter (Input Curto → Prompt Melhorado)", id="prompter-title")
+                yield RichLog(id="prompter-log", wrap=True, markup=True)
+                yield Static("📡 Atividade Ao Vivo dos Agentes [Filtro: TODOS]", id="logs-title")
+                yield RichLog(id="activity-log", wrap=True, markup=True)
+        yield Input(
+            placeholder="Peça algo curto pro Prompter (ex: 'resume o readme' ou 'acha bugs no GART.py')...",
+            id="prompt-input",
+        )
+        yield Footer()
+
+    def on_mount(self) -> None:
+        table = self.query_one("#agents-table", DataTable)
+        table.add_column("#", key="idx")
+        table.add_column("Agente", key="agent")
+        table.add_column("Status", key="Status")
+        table.add_column("O que está fazendo", key="O que está fazendo")
+        table.add_column("Tokens", key="Tokens")
+        for p in TEAM_ROSTER:
+            rt = self.runtime[p.id]
+            style, label = STATE_STYLES[rt.state]
+            table.add_row(
+                f"{p.index:02d}",
+                f"{p.emoji} {p.name}",
+                Text(label, style=style),
+                rt.activity,
+                "0",
+                key=p.id,
+            )
+
+        self._refresh_status_bar()
+        prompter_log = self.query_one("#prompter-log", RichLog)
+        if self.demo:
+            prompter_log.write(
+                "[bold yellow]MODO DEMO ativo[/] — simulando os 10 agentes sem chamar a API. "
+                "Para usar o Gemini real, configure GEMINI_API_KEY e rode sem --demo."
+            )
+        elif not has_gemini_api_key():
+            prompter_log.write(
+                "[bold red]GEMINI_API_KEY não configurada.[/]\n"
+                "Crie uma chave em: [underline cyan]https://aistudio.google.com/app/api-keys[/]\n"
+                "Depois execute: [bold]export GEMINI_API_KEY=sua_chave[/] (ou rode com [bold]--demo[/])."
+            )
+        else:
+            prompter_log.write(
+                "[bold green]Conectado ao Google Antigravity SDK![/] "
+                "Digite um pedido curto abaixo que o Prompter melhora e envia pro time."
+            )
+
+        self.query_one("#prompt-input", Input).focus()
+
+    def _refresh_status_bar(self) -> None:
+        active = sum(
+            1
+            for rt in self.runtime.values()
+            if rt.state in (AgentState.ENHANCING, AgentState.THINKING, AgentState.WORKING, AgentState.TOOL)
+        )
+        total_tokens = sum(rt.tokens for rt in self.runtime.values())
+        mode = "[bold yellow]DEMO[/]" if self.demo else "[bold green]LIVE GEMINI[/]"
+        bar = self.query_one("#status-bar", Static)
+        bar.update(
+            f"Modo: {mode}  |  Agentes ativos: [bold cyan]{active}/10[/]  |  "
+            f"Tokens totais: [bold magenta]{total_tokens}[/]  |  "
+            f"[dim]F1: Ver todos os logs • F2: Limpar[/]"
+        )
+
+    def _update_table_row(self, agent_id: str) -> None:
+        rt = self.runtime[agent_id]
+        table = self.query_one("#agents-table", DataTable)
+        style, label = STATE_STYLES[rt.state]
+        activity_short = rt.activity.replace("\n", " ")[:48]
+        table.update_cell(agent_id, "Status", Text(label, style=style))
+        table.update_cell(agent_id, "O que está fazendo", activity_short)
+        table.update_cell(agent_id, "Tokens", str(rt.tokens))
+        self._refresh_status_bar()
+
+    def _on_team_event(self, event: TeamEvent) -> None:
+        """Called from async tasks; safely schedules UI update."""
+        self._handle_event(event)
+
+    def _handle_event(self, event: TeamEvent) -> None:
+        rt = self.runtime.get(event.agent_id)
+        if rt is None:
+            return
+
+        if event.state is not None:
+            rt.state = event.state
+        if event.tokens is not None:
+            rt.tokens += event.tokens
+
+        if event.kind in ("status", "tool"):
+            rt.activity = event.message
+        elif event.kind == "thought":
+            rt.activity = f"💭 {event.message}"
+        elif event.kind == "output":
+            rt.activity = "Resposta entregue"
+            rt.last_output = event.message
+        elif event.kind == "error":
+            rt.activity = f"Erro: {event.message[:40]}"
+
+        self._update_table_row(event.agent_id)
+
+        if event.kind == "prompter_plan":
+            self._render_prompter_plan(event.message)
+            return
+
+        if self.selected_agent_id and self.selected_agent_id != event.agent_id:
+            return
+
+        activity_log = self.query_one("#activity-log", RichLog)
+        p = rt.profile
+        prefix = f"[dim]{event.timestamp}[/] {p.emoji} [bold]{p.name}[/]"
+        if event.kind == "thought":
+            activity_log.write(f"{prefix} [cyan]💭 {event.message}[/]")
+        elif event.kind == "tool":
+            activity_log.write(f"{prefix} [blue]🔧 {event.message}[/]")
+        elif event.kind == "error":
+            activity_log.write(f"{prefix} [bold red]❌ {event.message}[/]")
+        elif event.kind == "output":
+            activity_log.write(
+                Panel(
+                    event.message,
+                    title=f"{p.emoji} {p.name} ({p.role})",
+                    border_style="green",
+                )
+            )
+        else:
+            activity_log.write(f"{prefix} [dim]{event.message}[/]")
+
+    def _render_prompter_plan(self, raw_json: str) -> None:
+        prompter_log = self.query_one("#prompter-log", RichLog)
+        try:
+            plan = json.loads(raw_json)
+        except json.JSONDecodeError:
+            prompter_log.write(raw_json)
+            return
+
+        targets = ", ".join(
+            f"{ROSTER_BY_ID[d['agent_id']].emoji} {ROSTER_BY_ID[d['agent_id']].name}"
+            for d in plan.get("dispatches", [])
+            if d.get("agent_id") in ROSTER_BY_ID
+        )
+        prompter_log.write(
+            Panel(
+                f"[bold cyan]Resumo:[/] {plan.get('summary_pt', '')}\n\n"
+                f"[bold magenta]Prompt Melhorado:[/]\n{plan.get('enhanced_prompt', '')}\n\n"
+                f"[bold green]Enviado para:[/] {targets}",
+                title="✨ Prompter → Time AntiGravity",
+                border_style="magenta",
+            )
+        )
+
+    async def on_input_submitted(self, event: Input.Submitted) -> None:
+        short_text = event.value.strip()
+        if not short_text:
+            return
+        event.input.value = ""
+
+        prompter_log = self.query_one("#prompter-log", RichLog)
+        prompter_log.write(f"\n[bold white]Você (input curto):[/] {short_text}")
+        asyncio.create_task(self.team.submit_user_input(short_text))
+
+    def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
+        agent_id = str(event.row_key.value)
+        self.selected_agent_id = agent_id
+        p = ROSTER_BY_ID[agent_id]
+        self.query_one("#logs-title", Static).update(
+            f"📡 Atividade Ao Vivo [Filtro: {p.emoji} {p.name}] (F1 para TODOS)"
+        )
+
+    def action_show_all_logs(self) -> None:
+        self.selected_agent_id = None
+        self.query_one("#logs-title", Static).update(
+            "📡 Atividade Ao Vivo dos Agentes [Filtro: TODOS]"
+        )
+
+    def action_clear_logs(self) -> None:
+        self.query_one("#activity-log", RichLog).clear()
+        self.query_one("#prompter-log", RichLog).clear()

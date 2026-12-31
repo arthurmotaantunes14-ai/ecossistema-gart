@@ -1,0 +1,4 @@
+google-antigravity>=0.1.24
+textual>=8.0.0
+rich>=14.0.0
+python-dotenv>=1.0.0
