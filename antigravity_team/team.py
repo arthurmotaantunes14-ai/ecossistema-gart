@@ -383,3 +383,40 @@ class AntigravityTeam:
         await asyncio.gather(
             *(sim_worker(d, 0.5 + idx * 0.35) for idx, d in enumerate(plan.dispatches))
         )
+
+
+async def run_diagnostic_check(workspace_dir: str | None = None) -> None:
+    """Plain-text diagnostic to test API key and Google Antigravity SDK without TUI."""
+    key = get_api_key()
+    if not key:
+        print("ERRO: GEMINI_API_KEY nao encontrada.")
+        print("Defina com: set GEMINI_API_KEY=sua_chave_aqui")
+        return
+
+    is_express = key.startswith("AQ.")
+    print(f"Chave detectada: {key[:6]}... (Express/Vertex={is_express})")
+    print("Testando conexao com Google Antigravity SDK...")
+    try:
+        cfg = LocalAgentConfig(
+            vertex=is_express,
+            api_key=key,
+            policies=[policy.allow_all()],
+        )
+        async with Agent(config=cfg) as agent:
+            resp = await agent.chat("Responda apenas: OK")
+            print("Resposta:", await resp.text())
+    except Exception as exc:
+        print(f"ERRO NA CONEXAO: {type(exc).__name__}: {exc}")
+        if is_express:
+            print("Tentando fallback com vertex=False...")
+            try:
+                cfg2 = LocalAgentConfig(
+                    vertex=False,
+                    api_key=key,
+                    policies=[policy.allow_all()],
+                )
+                async with Agent(config=cfg2) as agent:
+                    resp = await agent.chat("Responda apenas: OK")
+                    print("Resposta (vertex=False):", await resp.text())
+            except Exception as exc2:
+                print(f"ERRO NO FALLBACK: {type(exc2).__name__}: {exc2}")
