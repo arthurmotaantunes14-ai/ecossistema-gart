@@ -97,6 +97,7 @@ class TeamDashboardApp(App[None]):
     BINDINGS: ClassVar[list[Binding]] = [
         Binding("f1", "show_all_logs", "Mostrar Todos"),
         Binding("f2", "clear_logs", "Limpar Logs"),
+        Binding("f3", "open_cowork_folder", "Abrir Co-Work"),
         Binding("ctrl+c", "quit", "Sair"),
     ]
 
@@ -300,3 +301,12 @@ class TeamDashboardApp(App[None]):
     def action_clear_logs(self) -> None:
         self.query_one("#activity-log", RichLog).clear()
         self.query_one("#prompter-log", RichLog).clear()
+
+    def action_open_cowork_folder(self) -> None:
+        from .cowork import get_cowork_dir, open_path_on_screen
+
+        cowork_dir = get_cowork_dir(self.workspace_dir)
+        ok, msg = open_path_on_screen(str(cowork_dir))
+        activity_log = self.query_one("#activity-log", RichLog)
+        style = "green" if ok else "red"
+        activity_log.write(f"[bold {style}]📂 Co-Work: {msg}[/]")

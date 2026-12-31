@@ -11,6 +11,7 @@ from dotenv import load_dotenv
 from google.antigravity import Agent, LocalAgentConfig, types
 from google.antigravity.hooks import hooks, policy
 
+from .cowork import build_cowork_tools, get_cowork_dir
 from .models import (
     ROSTER_BY_ID,
     TEAM_ROSTER,
@@ -133,17 +134,35 @@ class AntigravityTeam:
         response_schema: type | None = None,
     ) -> LocalAgentConfig:
         """Build a LocalAgentConfig with AntiGravity identity and live hooks."""
+        cowork_dir = get_cowork_dir(self.workspace_dir)
         workspace_context = (
             f"{profile.identity}\n\n"
-            f"Diretório de trabalho atual: {self.workspace_dir}. "
+            f"Diretório de trabalho atual: {self.workspace_dir}.\n"
+            f"Pasta paralela Co-Work (para criar arquivos/projetos novos para o usuário ver): {cowork_dir}.\n"
+            "Quando criar entregáveis visuais, vídeos, HTML, documentos ou arquivos paralelos para o usuário acompanhar, "
+            "use `criar_arquivo_cowork(..., abrir_na_tela=True)` ou `abrir_na_tela(...)` para abrir direto na tela dele em tempo real.\n"
             "Seja conciso, direto e mostre evidências reais quando usar ferramentas."
         )
         api_key = get_api_key()
+        custom_tools = (
+            []
+            if profile.id == "prompter"
+            else build_cowork_tools(
+                self.workspace_dir,
+                on_opened=lambda path: self._emit(
+                    profile.id,
+                    "tool",
+                    f"🖥️ Aberto na tela: {path}",
+                    state=AgentState.WORKING,
+                ),
+            )
+        )
         return LocalAgentConfig(
             api_key=api_key or None,
             system_instructions=types.TemplatedSystemInstructions(
                 identity=workspace_context
             ),
+            tools=custom_tools or None,
             response_schema=response_schema,
             policies=[policy.allow_all()],
             hooks=self._build_hooks(profile.id),
