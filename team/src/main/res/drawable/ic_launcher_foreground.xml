@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Outer orbital ring representing the 10-agent team -->
+    <path
+        android:pathData="M54,22 A32,32 0 1,1 53.99,22 Z"
+        android:strokeWidth="2.5"
+        android:strokeColor="#38BDF8"
+        android:strokeAlpha="0.45"
+        android:fillColor="#00000000" />
+
+    <!-- Central AntiGravity Spark (Prompter core) -->
+    <path
+        android:pathData="M54,30 L60,48 L78,54 L60,60 L54,78 L48,60 L30,54 L48,48 Z"
+        android:fillColor="#38BDF8" />
+    <path
+        android:pathData="M54,37 L58,50 L71,54 L58,58 L54,71 L50,58 L37,54 L50,50 Z"
+        android:fillColor="#A78BFA" />
+
+    <!-- 9 Specialist orbital nodes around the Prompter -->
+    <path android:pathData="M54,20 m-3,0 a3,3 0 1,0 6,0 a3,3 0 1,0 -6,0" android:fillColor="#67E8F9" />
+    <path android:pathData="M75,29 m-3,0 a3,3 0 1,0 6,0 a3,3 0 1,0 -6,0" android:fillColor="#C084FC" />
+    <path android:pathData="M86,49 m-3,0 a3,3 0 1,0 6,0 a3,3 0 1,0 -6,0" android:fillColor="#34D399" />
+    <path android:pathData="M82,71 m-3,0 a3,3 0 1,0 6,0 a3,3 0 1,0 -6,0" android:fillColor="#FBBF24" />
+    <path android:pathData="M65,86 m-3,0 a3,3 0 1,0 6,0 a3,3 0 1,0 -6,0" android:fillColor="#F472B6" />
+    <path android:pathData="M43,86 m-3,0 a3,3 0 1,0 6,0 a3,3 0 1,0 -6,0" android:fillColor="#60A5FA" />
+    <path android:pathData="M26,71 m-3,0 a3,3 0 1,0 6,0 a3,3 0 1,0 -6,0" android:fillColor="#FB7185" />
+    <path android:pathData="M22,49 m-3,0 a3,3 0 1,0 6,0 a3,3 0 1,0 -6,0" android:fillColor="#2DD4BF" />
+    <path android:pathData="M33,29 m-3,0 a3,3 0 1,0 6,0 a3,3 0 1,0 -6,0" android:fillColor="#818CF8" />
+</vector>

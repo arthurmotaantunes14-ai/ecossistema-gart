@@ -14,3 +14,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "Arth"
 include(":app")
+include(":team")

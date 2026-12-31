@@ -1,0 +1,53 @@
+name: Gerar APK do Team
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'team/**'
+      - 'build.gradle.kts'
+      - 'settings.gradle.kts'
+      - 'gradle.properties'
+      - '.github/workflows/team-apk.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Baixar o projeto
+        uses: actions/checkout@v4
+      - name: Preparar Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Preparar Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+      - name: Compilar Team.apk
+        run: gradle --no-daemon :team:assembleDebug
+      - name: Preparar Team.apk
+        run: cp team/build/outputs/apk/debug/team-debug.apk Team.apk
+      - name: Guardar APK como artefato
+        uses: actions/upload-artifact@v4
+        with:
+          name: Team-apk-debug
+          path: Team.apk
+          if-no-files-found: error
+          retention-days: 14
+      - name: Publicar Team.apk no Release oficial (latest)
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view latest >/dev/null 2>&1; then
+            gh release create latest --title "Arth & Team — Versão mais recente" --notes "Downloads oficiais diretos (Android APK e Desktop)." --latest
+          fi
+          gh release upload latest Team.apk --clobber
