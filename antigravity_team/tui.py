@@ -185,11 +185,13 @@ class TeamDashboardApp(App[None]):
         total_tokens = sum(rt.tokens for rt in self.runtime.values())
         mcp_count = len(build_mcp_servers())
         folders_count = len(self.team.authorized_folders)
-        mode = "[bold yellow]DEMO[/]" if self.demo else "[bold green]LIVE GEMINI[/]"
+        mode = "[bold yellow]DEMO[/]" if self.demo else "[bold green]LIVE[/]"
+        perm = "[bold green]AUTO[/]" if self.team.auto_approve_all else "[bold yellow]PEDIR[/]"
+        chat_name = self.team.history.current_chat
         bar = self.query_one("#status-bar", Static)
         bar.update(
-            f"Modo: {mode}  |  Ativos: [bold cyan]{active}/10[/]  |  "
-            f"MCPs: [bold blue]{mcp_count}[/]  |  Pastas: [bold green]{folders_count}[/]  |  "
+            f"{mode} | Chat: [bold cyan]{chat_name}[/] | Ativos: [bold cyan]{active}/10[/] | "
+            f"Permissão: {perm} | MCPs: [bold blue]{mcp_count}[/] | Pastas: [bold green]{folders_count}[/] | "
             f"Tokens: [bold magenta]{total_tokens}[/]"
         )
 
@@ -219,6 +221,8 @@ class TeamDashboardApp(App[None]):
 
         if event.kind in ("status", "tool"):
             rt.activity = event.message
+        elif event.kind == "permission":
+            rt.activity = "🔐 Aguardando sua permissão..."
         elif event.kind == "thought":
             rt.activity = f"💭 {event.message}"
         elif event.kind == "output":
@@ -233,13 +237,21 @@ class TeamDashboardApp(App[None]):
             self._render_prompter_plan(event.message)
             return
 
-        if self.selected_agent_id and self.selected_agent_id != event.agent_id:
+        if event.kind != "permission" and self.selected_agent_id and self.selected_agent_id != event.agent_id:
             return
 
         activity_log = self.query_one("#activity-log", RichLog)
         p = rt.profile
         prefix = f"[dim]{event.timestamp}[/] {p.emoji} [bold]{p.name}[/]"
-        if event.kind == "thought":
+        if event.kind == "permission":
+            activity_log.write(
+                Panel(
+                    event.message,
+                    title=f"🔐 Permissão Necessária ({p.name})",
+                    border_style="bold yellow",
+                )
+            )
+        elif event.kind == "thought":
             activity_log.write(f"{prefix} [cyan]💭 {event.message}[/]")
         elif event.kind == "tool":
             activity_log.write(f"{prefix} [blue]🔧 {event.message}[/]")
@@ -293,9 +305,35 @@ class TeamDashboardApp(App[None]):
         prompter_log.write(f"\n[bold white]Você (input curto):[/] {short_text}")
         asyncio.create_task(self.team.submit_user_input(short_text))
 
+    def _replay_current_chat(self) -> None:
+        prompter_log = self.query_one("#prompter-log", RichLog)
+        activity_log = self.query_one("#activity-log", RichLog)
+        prompter_log.clear()
+        activity_log.clear()
+        msgs = self.team.history.messages
+        if not msgs:
+            prompter_log.write(
+                f"[dim]Chat '{self.team.history.current_chat}' vazio. Digite seu pedido curto abaixo![/]"
+            )
+            return
+        prompter_log.write(
+            f"[bold cyan]📜 Histórico do chat '{self.team.history.current_chat}' ({len(msgs)} mensagens):[/]"
+        )
+        for m in msgs[-15:]:
+            role = m.get("role")
+            author = m.get("author", "")
+            text = str(m.get("text", ""))
+            ts = m.get("timestamp", "")
+            if role == "user":
+                prompter_log.write(f"[dim]{ts}[/] [bold white]Você:[/] {text}")
+            elif role == "prompter":
+                prompter_log.write(f"[dim]{ts}[/] [magenta]✨ Prompter:[/] {text[:220]}")
+            else:
+                activity_log.write(f"[dim]{ts}[/] [green]{author}:[/] {text[:300]}")
+
     def _handle_slash_command(self, cmd: str) -> None:
-        from pathlib import Path
-        from .cowork import format_folder_listing, open_path_on_screen
+        from .cowork import open_path_on_screen
+        from .history import save_api_key_to_env
         from .mcp_config import add_http_mcp, add_stdio_mcp, enable_github_mcp, load_mcp_raw
 
         activity_log = self.query_one("#activity-log", RichLog)
@@ -305,17 +343,63 @@ class TeamDashboardApp(App[None]):
         if op == "/ajuda":
             activity_log.write(
                 Panel(
-                    "[bold cyan]/pasta[/] — mostra todas as pastas autorizadas e o que tem dentro\n"
-                    "[bold cyan]/pasta C:\\caminho[/] — autoriza uma pasta do seu PC para os agentes alterarem\n"
-                    "[bold cyan]/abrir <app|arquivo|url>[/] — abre aplicativo, pasta, arquivo ou site na tela\n"
-                    "[bold cyan]/mcp[/] — lista conectores MCP\n"
-                    "[bold cyan]/mcp github [token][/] — ativa o conector MCP do GitHub\n"
-                    "[bold cyan]/mcp add <nome> <url_http>[/] — conecta um MCP HTTP\n"
-                    "[bold cyan]/mcp stdio <nome> <cmd> [args...][/] — conecta um MCP Stdio",
+                    "[bold cyan]/api SUA_CHAVE[/] — salva sua chave Gemini no .env (não precisa colar de novo!)\n"
+                    "[bold cyan]/chats[/] — lista todas as conversas salvas\n"
+                    "[bold cyan]/chat <nome>[/] — troca para outro chat (com histórico)\n"
+                    "[bold cyan]/novo [nome][/] — cria um chat novo mantendo os antigos salvos\n"
+                    "[bold cyan]/sim[/] | [bold cyan]/sempre[/] | [bold cyan]/nao[/] — responde pedido de permissão\n"
+                    "[bold cyan]/auto[/] — ativa/desativa permissão direta para tudo\n"
+                    "[bold cyan]/pasta[/] | [bold cyan]/pasta C:\\caminho[/] — vê/autoriza pastas\n"
+                    "[bold cyan]/abrir <app|arquivo|url>[/] — abre aplicativo ou site na tela\n"
+                    "[bold cyan]/mcp[/] | [bold cyan]/mcp github [token][/] — conectores MCP",
                     title="💡 Comandos Rápidos",
                     border_style="cyan",
                 )
             )
+            return
+
+        if op == "/api":
+            if len(parts) < 2:
+                activity_log.write("[red]Use: /api SUA_CHAVE_AQUI[/]")
+                return
+            env_path = save_api_key_to_env(parts[1], self.workspace_dir)
+            activity_log.write(
+                f"[bold green]🔑 Chave salva em {env_path}! Da próxima vez não precisa digitar `set GEMINI_API_KEY`.[/]"
+            )
+            return
+
+        if op in ("/sim", "/sempre", "/nao"):
+            msg = self.team.resolve_permission(op.lstrip("/"))
+            activity_log.write(f"[bold yellow]🔐 {msg}[/]")
+            return
+
+        if op == "/auto":
+            self.team.auto_approve_all = not self.team.auto_approve_all
+            estado = "ATIVADA (permissão direta)" if self.team.auto_approve_all else "DESATIVADA (vai pedir confirmação)"
+            activity_log.write(f"[bold yellow]🔐 Permissão automática: {estado}[/]")
+            self._refresh_status_bar()
+            return
+
+        if op == "/chats":
+            chats = self.team.history.list_chats()
+            lines = [
+                f"• [bold cyan]{c}[/]" + (" [green](atual)[/]" if c == self.team.history.current_chat else "")
+                for c in chats
+            ]
+            activity_log.write(
+                Panel("\n".join(lines), title="💬 Conversas Salvas (/chat nome)", border_style="cyan")
+            )
+            return
+
+        if op in ("/chat", "/novo"):
+            if len(parts) < 2:
+                from datetime import datetime
+                target_chat = f"chat_{datetime.now().strftime('%H%M%S')}" if op == "/novo" else "principal"
+            else:
+                target_chat = parts[1]
+            self.team.history.switch_chat(target_chat)
+            self._replay_current_chat()
+            self._refresh_status_bar()
             return
 
         if op == "/pasta":

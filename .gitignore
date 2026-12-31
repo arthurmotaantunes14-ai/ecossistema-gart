@@ -13,3 +13,6 @@ __pycache__/
 .gart_agenda.json
 .gart_auth_config.json
 .gart_firebase_session.json
+cowork_workspace/
+antigravity_team/.sessions/
+antigravity_team/mcp_servers.json

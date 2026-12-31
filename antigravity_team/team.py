@@ -13,6 +13,7 @@ from google.antigravity import Agent, LocalAgentConfig, types
 from google.antigravity.hooks import hooks, policy
 
 from .cowork import build_cowork_tools, format_folder_listing, get_cowork_dir
+from .history import ChatHistoryStore
 from .mcp_config import build_mcp_servers
 from .models import (
     ROSTER_BY_ID,
@@ -56,8 +57,26 @@ class AntigravityTeam:
         self.workspace_dir = str(Path(workspace_dir or os.getcwd()).resolve())
         self.cowork_dir = str(get_cowork_dir(self.workspace_dir))
         self.authorized_folders: list[str] = [self.workspace_dir, self.cowork_dir]
+        self.history = ChatHistoryStore()
+        self.auto_approve_all: bool = False
+        self.always_allowed_tools: set[str] = set()
+        self._pending_permissions: list[tuple[str, asyncio.Future[str]]] = []
         self.demo = demo
         self._active_tasks: set[asyncio.Task[None]] = set()
+
+    def resolve_permission(self, decision: str) -> str:
+        """Resolve the oldest pending permission request ('sim', 'sempre', or 'nao')."""
+        if not self._pending_permissions:
+            return "Nenhuma permissão pendente no momento."
+        tool_name, fut = self._pending_permissions.pop(0)
+        if not fut.done():
+            fut.set_result(decision)
+        if decision == "sempre":
+            self.always_allowed_tools.add(tool_name)
+            return f"Permissão direta concedida para `{tool_name}` (não vai perguntar de novo)."
+        if decision == "sim":
+            return f"Permissão concedida uma vez para `{tool_name}`."
+        return f"Ação `{tool_name}` negada pelo usuário."
 
     def authorize_folder(self, folder_path: str) -> tuple[bool, str]:
         """Authorize a folder on the computer for agents to inspect and modify."""
@@ -89,6 +108,39 @@ class AntigravityTeam:
             )
         )
 
+    @staticmethod
+    def _describe_tool_target(tool_name: str, data: types.ToolCall) -> str:
+        args = getattr(data, "args", None) or getattr(data, "arguments", None) or {}
+        if isinstance(args, dict):
+            for key in (
+                "TargetFile",
+                "AbsolutePath",
+                "pasta_destino",
+                "nome_relativo",
+                "repo",
+                "repository",
+                "owner",
+                "CommandLine",
+                "caminho_ou_app_ou_url",
+            ):
+                if key in args and args[key]:
+                    return f"{key}={str(args[key])[:120]}"
+        return str(args)[:120] if args else tool_name
+
+    def _requires_permission(self, tool_name: str) -> bool:
+        if self.auto_approve_all or tool_name in self.always_allowed_tools:
+            return False
+        readonly_tools = {
+            "view_file",
+            "find_by_name",
+            "grep_search",
+            "list_dir",
+            "listar_pasta",
+            "read_url_content",
+            "google_search",
+        }
+        return tool_name not in readonly_tools
+
     def _build_hooks(self, agent_id: str) -> list[object]:
         """Create per-agent lifecycle hooks that stream live activity to the TUI."""
 
@@ -105,10 +157,36 @@ class AntigravityTeam:
         @hooks.pre_tool_call_decide
         async def on_pre_tool(data: types.ToolCall) -> types.HookResult:
             tool_name = getattr(data, "name", "tool")
+            target_desc = self._describe_tool_target(tool_name, data)
+
+            if self._requires_permission(tool_name):
+                loop = asyncio.get_running_loop()
+                fut: asyncio.Future[str] = loop.create_future()
+                self._pending_permissions.append((tool_name, fut))
+                self._emit(
+                    agent_id,
+                    "permission",
+                    (
+                        f"🔐 {ROSTER_BY_ID[agent_id].name} pede permissão para `{tool_name}`\n"
+                        f"Alvo: {target_desc}\n"
+                        "Digite /sim (uma vez), /sempre (permissão direta) ou /nao (negar)."
+                    ),
+                    state=AgentState.WAITING if hasattr(AgentState, "WAITING") else AgentState.WORKING,
+                )
+                decision = await fut
+                if decision == "nao":
+                    self._emit(
+                        agent_id,
+                        "status",
+                        f"Ação `{tool_name}` negada pelo usuário",
+                        state=AgentState.WORKING,
+                    )
+                    return types.HookResult(allow=False)
+
             self._emit(
                 agent_id,
                 "tool",
-                f"Executando `{tool_name}`",
+                f"Executando `{tool_name}` ({target_desc})",
                 state=AgentState.TOOL,
             )
             return types.HookResult(allow=True)
@@ -201,6 +279,8 @@ class AntigravityTeam:
         if not cleaned:
             return
 
+        self.history.add_entry("user", "Você", cleaned)
+
         if self.demo:
             await self._run_demo_flow(cleaned)
             return
@@ -210,9 +290,8 @@ class AntigravityTeam:
                 "prompter",
                 "error",
                 (
-                    "GEMINI_API_KEY não encontrada. Crie uma chave em "
-                    "https://aistudio.google.com/app/api-keys e defina GEMINI_API_KEY "
-                    "(ou rode com --demo para testar a interface)."
+                    "GEMINI_API_KEY não encontrada. Use `/api SUA_CHAVE` aqui no painel "
+                    "para salvar de vez (ou rode com `--demo`)."
                 ),
                 state=AgentState.ERROR,
             )
@@ -222,6 +301,7 @@ class AntigravityTeam:
         if plan is None:
             return
 
+        self.history.add_entry("prompter", "Prompter", plan.enhanced_prompt)
         self._emit(
             "prompter",
             "prompter_plan",
@@ -249,12 +329,14 @@ class AntigravityTeam:
             for p in TEAM_ROSTER
             if p.id != "prompter"
         )
+        history_ctx = self.history.build_context_summary()
         prompter_prompt = (
             "Transforme o pedido curto do usuário abaixo em um prompt completo, "
             "estruturado e bonito no estilo AntiGravity, e escolha de 1 a 4 agentes "
             "especialistas do time para executá-lo em paralelo.\n\n"
             f"Agentes disponíveis:\n{roster_summary}\n\n"
-            f"Pedido curto do usuário:\n\"{short_input}\"\n\n"
+            + (f"{history_ctx}\n\n" if history_ctx else "")
+            + f"Pedido curto do usuário:\n\"{short_input}\"\n\n"
             "Regras:\n"
             "1. Deixe `enhanced_prompt` muito mais claro, rico e acionável.\n"
             "2. Para cada item em `dispatches`, escreva um `task_prompt` específico "
@@ -311,8 +393,14 @@ class AntigravityTeam:
 
         try:
             config = self._make_config(profile)
+            history_ctx = self.history.build_context_summary()
+            full_prompt = (
+                f"{history_ctx}\n\nTarefa atual:\n{dispatch.task_prompt}"
+                if history_ctx
+                else dispatch.task_prompt
+            )
             async with Agent(config=config) as agent:
-                response = await agent.chat(dispatch.task_prompt)
+                response = await agent.chat(full_prompt)
 
                 # Stream thoughts if available
                 if hasattr(response, "thoughts"):
@@ -345,6 +433,7 @@ class AntigravityTeam:
                     state=AgentState.WORKING,
                 )
                 final_text = await response.text()
+                self.history.add_entry("agent", profile.name, final_text[:500])
                 usage = getattr(agent.conversation, "total_usage", None)
                 tokens = getattr(usage, "total_token_count", 0) or 0
                 self._emit(

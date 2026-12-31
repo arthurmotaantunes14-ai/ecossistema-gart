@@ -225,7 +225,7 @@ class TeamEvent:
     """Event emitted by any agent to update the TUI in real time."""
 
     agent_id: str
-    kind: Literal["status", "thought", "tool", "output", "prompter_plan", "error"]
+    kind: Literal["status", "thought", "tool", "output", "prompter_plan", "permission", "error"]
     message: str
     state: AgentState | None = None
     tokens: int | None = None
