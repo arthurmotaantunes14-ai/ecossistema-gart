@@ -1,0 +1,104 @@
+name: Fazer tudo
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  tudo:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Senha, APK e chave no PC
+        run: |
+          python3 - <<'PY'
+          import re, base64, pathlib
+
+          def grava(p, b64):
+              pathlib.Path(p).write_bytes(base64.b64decode(b64))
+
+          def troca(texto, padrao, novo, nome):
+              texto, n = re.subn(padrao, novo, texto, count=1, flags=re.M)
+              if n != 1:
+                  raise SystemExit("Não encontrei o trecho: " + nome)
+              return texto
+
+          grava("site/login.html", "PCFkb2N0eXBlIGh0bWw+CjxodG1sIGxhbmc9InB0LUJSIj4KPGhlYWQ+CjxtZXRhIGNoYXJzZXQ9InV0Zi04Ij4KPG1ldGEgbmFtZT0idmlld3BvcnQiIGNvbnRlbnQ9IndpZHRoPWRldmljZS13aWR0aCwgaW5pdGlhbC1zY2FsZT0xIj4KPG1ldGEgbmFtZT0icm9ib3RzIiBjb250ZW50PSJub2luZGV4Ij4KPHRpdGxlPkFydGg6IGVudHJhcjwvdGl0bGU+CjxzdHlsZT4KOnJvb3R7Y29sb3Itc2NoZW1lOmxpZ2h0IGRhcms7LS1iZzojZWVmMGZiOy0tZmc6IzE4MTU0MDstLWNhcmQ6I2ZmZjstLWxpbmU6I2I5YmRlNn0KQG1lZGlhIChwcmVmZXJzLWNvbG9yLXNjaGVtZTpkYXJrKXs6cm9vdHstLWJnOiMxNDEyMzI7LS1mZzojZjFmMmZmOy0tY2FyZDojMjAxZDRhOy0tbGluZTojNGI0N2EwfX0KYm9keXttYXJnaW46MDttaW4taGVpZ2h0OjEwMHZoO2Rpc3BsYXk6Z3JpZDtwbGFjZS1pdGVtczpjZW50ZXI7YmFja2dyb3VuZDp2YXIoLS1iZyk7Y29sb3I6dmFyKC0tZmcpO2ZvbnQ6MTZweCBzeXN0ZW0tdWksc2Fucy1zZXJpZn0KZm9ybXt3aWR0aDptaW4oMzQwcHgsODh2dyk7ZGlzcGxheTpncmlkO2dhcDoxMnB4fQpoMXttYXJnaW46MCAwIDhweDtmb250LXNpemU6Mi40cmVtfQppbnB1dCxidXR0b257Zm9udDppbmhlcml0O3BhZGRpbmc6MTRweDtib3JkZXItcmFkaXVzOjhweDtib3JkZXI6MnB4IHNvbGlkIHZhcigtLWxpbmUpfQppbnB1dHtiYWNrZ3JvdW5kOnZhcigtLWNhcmQpO2NvbG9yOnZhcigtLWZnKX0KYnV0dG9ue2JhY2tncm91bmQ6IzQzMzhjYTtib3JkZXItY29sb3I6IzQzMzhjYTtjb2xvcjojZmZmO2ZvbnQtd2VpZ2h0OjcwMDtjdXJzb3I6cG9pbnRlcn0KcHttYXJnaW46MDttaW4taGVpZ2h0OjEuNGVtfQo8L3N0eWxlPgo8L2hlYWQ+Cjxib2R5Pgo8Zm9ybSBpZD0iZiI+CjxoMT5BcnRoPC9oMT4KPGxhYmVsIGZvcj0icyI+U2VuaGEgcGFyYSBiYWl4YXIgbyBhcHA8L2xhYmVsPgo8aW5wdXQgaWQ9InMiIHR5cGU9InBhc3N3b3JkIiBhdXRvY29tcGxldGU9ImN1cnJlbnQtcGFzc3dvcmQiIHJlcXVpcmVkIGF1dG9mb2N1cz4KPGJ1dHRvbj5FbnRyYXI8L2J1dHRvbj4KPHAgaWQ9Im0iIHJvbGU9InN0YXR1cyI+PC9wPgo8L2Zvcm0+CjxzY3JpcHQ+CmNvbnN0IFNBTD0iZWZhMTdmNWE3MDZkODk5N2Y1Mjg4MzE0ODNmNWY2YTgiLEhBU0g9IjI2MTEzY2ExMWQ5MmQzNTc3NmIxYjkwOTNlYTliMTg3ZDdjNThmNzhmMjNiYzAyZDY5NzdjOWRiZmI1NGU5MTciOwpjb25zdCBieXRlcz1oPT5uZXcgVWludDhBcnJheShoLm1hdGNoKC8uLi9nKS5tYXAoeD0+cGFyc2VJbnQoeCwxNikpKTsKZG9jdW1lbnQuZ2V0RWxlbWVudEJ5SWQoImYiKS5hZGRFdmVudExpc3RlbmVyKCJzdWJtaXQiLGFzeW5jIGU9PnsKICBlLnByZXZlbnREZWZhdWx0KCk7CiAgY29uc3QgbT1kb2N1bWVudC5nZXRFbGVtZW50QnlJZCgibSIpOwogIG0udGV4dENvbnRlbnQ9IkNvbmZlcmluZG8uLi4iOwogIGNvbnN0IGs9YXdhaXQgY3J5cHRvLnN1YnRsZS5pbXBvcnRLZXkoInJhdyIsbmV3IFRleHRFbmNvZGVyKCkuZW5jb2RlKGRvY3VtZW50LmdldEVsZW1lbnRCeUlkKCJzIikudmFsdWUpLCJQQktERjIiLGZhbHNlLFsiZGVyaXZlQml0cyJdKTsKICBjb25zdCBiPWF3YWl0IGNyeXB0by5zdWJ0bGUuZGVyaXZlQml0cyh7bmFtZToiUEJLREYyIixoYXNoOiJTSEEtMjU2IixzYWx0OmJ5dGVzKFNBTCksaXRlcmF0aW9uczo2MDAwMDB9LGssMjU2KTsKICBjb25zdCB4PVsuLi5uZXcgVWludDhBcnJheShiKV0ubWFwKHY9PnYudG9TdHJpbmcoMTYpLnBhZFN0YXJ0KDIsIjAiKSkuam9pbigiIik7CiAgaWYoeD09PUhBU0gpe3Nlc3Npb25TdG9yYWdlLnNldEl0ZW0oImFydGhfb2siLCIxIik7bG9jYXRpb24ucmVwbGFjZSgiaW5kZXguaHRtbCIpO30KICBlbHNlIG0udGV4dENvbnRlbnQ9IlNlbmhhIGVycmFkYS4gVGVudGUgZGUgbm92by4iOwp9KTsKPC9zY3JpcHQ+CjwvYm9keT4KPC9odG1sPgo=")
+          grava("desktop/gart_chave.py", "IiIiR3VhcmRhIGEgY2hhdmUgZGEgR3JvcSBlbSBKU09OLCBjaWZyYWRhIHBlbG8gV2luZG93cyAoRFBBUEkpLiIiIgppbXBvcnQgYmFzZTY0CmltcG9ydCBjdHlwZXMKaW1wb3J0IGpzb24KaW1wb3J0IG9zCmZyb20gY3R5cGVzIGltcG9ydCB3aW50eXBlcwoKQVJRVUlWTyA9IG9zLnBhdGguam9pbihvcy5lbnZpcm9uLmdldCgiQVBQREFUQSIsIG9zLnBhdGguZXhwYW5kdXNlcigifiIpKSwgIkdBUlQiLCAiY2hhdmUuanNvbiIpCgoKY2xhc3MgX0Jsb2IoY3R5cGVzLlN0cnVjdHVyZSk6CiAgICBfZmllbGRzXyA9IFsoInRhbWFuaG8iLCB3aW50eXBlcy5EV09SRCksICgiZGFkb3MiLCBjdHlwZXMuUE9JTlRFUihjdHlwZXMuY19jaGFyKSldCgoKZGVmIF9kcGFwaShmdW5jYW8sIGRhZG9zKToKICAgIGJ1ZmZlciA9IGN0eXBlcy5jcmVhdGVfc3RyaW5nX2J1ZmZlcihkYWRvcywgbGVuKGRhZG9zKSkKICAgIGVudHJhZGEgPSBfQmxvYihsZW4oZGFkb3MpLCBjdHlwZXMuY2FzdChidWZmZXIsIGN0eXBlcy5QT0lOVEVSKGN0eXBlcy5jX2NoYXIpKSkKICAgIHNhaWRhID0gX0Jsb2IoKQogICAgaWYgbm90IGZ1bmNhbyhjdHlwZXMuYnlyZWYoZW50cmFkYSksIE5vbmUsIE5vbmUsIE5vbmUsIE5vbmUsIDAsIGN0eXBlcy5ieXJlZihzYWlkYSkpOgogICAgICAgIHJhaXNlIE9TRXJyb3IoIkZhbGhhIG5hIHByb3Rlw6fDo28gZG8gV2luZG93cyIpCiAgICB0cnk6CiAgICAgICAgcmV0dXJuIGN0eXBlcy5zdHJpbmdfYXQoc2FpZGEuZGFkb3MsIHNhaWRhLnRhbWFuaG8pCiAgICBmaW5hbGx5OgogICAgICAgIGN0eXBlcy53aW5kbGwua2VybmVsMzIuTG9jYWxGcmVlKHNhaWRhLmRhZG9zKQoKCmRlZiBsZXJfY2hhdmUoKToKICAgIHRyeToKICAgICAgICB3aXRoIG9wZW4oQVJRVUlWTywgZW5jb2Rpbmc9InV0Zi04IikgYXMgZjoKICAgICAgICAgICAgY2lmcmFkYSA9IGJhc2U2NC5iNjRkZWNvZGUoanNvbi5sb2FkKGYpWyJncm9xX2FwaV9rZXkiXSkKICAgICAgICByZXR1cm4gX2RwYXBpKGN0eXBlcy53aW5kbGwuY3J5cHQzMi5DcnlwdFVucHJvdGVjdERhdGEsIGNpZnJhZGEpLmRlY29kZSgidXRmLTgiKQogICAgZXhjZXB0IEV4Y2VwdGlvbjoKICAgICAgICByZXR1cm4gIiIKCgpkZWYgc2FsdmFyX2NoYXZlKGNoYXZlKToKICAgIHRyeToKICAgICAgICBpZiBub3QgY2hhdmU6CiAgICAgICAgICAgIGlmIG9zLnBhdGguZXhpc3RzKEFSUVVJVk8pOgogICAgICAgICAgICAgICAgb3MucmVtb3ZlKEFSUVVJVk8pCiAgICAgICAgICAgIHJldHVybgogICAgICAgIGNpZnJhZGEgPSBfZHBhcGkoY3R5cGVzLndpbmRsbC5jcnlwdDMyLkNyeXB0UHJvdGVjdERhdGEsIGNoYXZlLmVuY29kZSgidXRmLTgiKSkKICAgICAgICBvcy5tYWtlZGlycyhvcy5wYXRoLmRpcm5hbWUoQVJRVUlWTyksIGV4aXN0X29rPVRydWUpCiAgICAgICAgd2l0aCBvcGVuKEFSUVVJVk8sICJ3IiwgZW5jb2Rpbmc9InV0Zi04IikgYXMgZjoKICAgICAgICAgICAganNvbi5kdW1wKHsiZ3JvcV9hcGlfa2V5IjogYmFzZTY0LmI2NGVuY29kZShjaWZyYWRhKS5kZWNvZGUoImFzY2lpIil9LCBmKQogICAgZXhjZXB0IEV4Y2VwdGlvbiBhcyBlcnJvOgogICAgICAgIHByaW50KCJOw6NvIGNvbnNlZ3VpIHNhbHZhciBhIGNoYXZlOiIsIGVycm8pCg==")
+
+          p = pathlib.Path("site/index.html")
+          t = p.read_text(encoding="utf-8")
+          if "arth_ok" not in t:
+              t = troca(t, r"<head>", '<head>\n  <script>if(sessionStorage.getItem("arth_ok")!=="1")location.replace("login.html");</script>', "head")
+          for i in ("android-dl", "android-size", "android-date"):
+              t = re.sub(r'^[ \t]*document\.getElementById\("%s"\)\.(href|textContent) = .*\n' % i, "", t, flags=re.M)
+          p.write_text(t, encoding="utf-8")
+
+          p = pathlib.Path("desktop/GART.py")
+          t = p.read_text(encoding="utf-8")
+          if "from gart_chave" not in t:
+              t = re.sub(r"^ARQUIVO_CHAVE = [\s\S]*?(?=^GROQ_API_KEY = )", "", t, flags=re.M)
+              t = troca(t, r"^GROQ_API_KEY = .*$", 'from gart_chave import ler_chave, salvar_chave\n\nGROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip() or ler_chave()', "chave")
+          if "salvar_chave(self.API_KEY" not in t:
+              t = troca(t, r"^([ \t]*)(self\.MODELO = .*)$", r'\1if self.API_KEY and not os.getenv("GROQ_API_KEY"):\n\1    salvar_chave(self.API_KEY.strip())\n\1\2', "modelo")
+              t = troca(t, r"^([ \t]*)(self\.API_KEY = nova\.strip\(\))$", r"\1\2\n\1salvar_chave(self.API_KEY)", "nova chave")
+          compile(t, "GART.py", "exec")
+          p.write_text(t, encoding="utf-8")
+          PY
+      - name: Comando agents e pagina
+        run: |
+          python3 - <<'PY'
+          import base64, pathlib, zipfile, re
+          cmd = base64.b64decode("QGVjaG8gb2ZmDQpjZCAvZCAiJX5kcDAiDQpweXRob24gLW0gYW50aWdyYXZpdHlfdGVhbSAlKg0K")
+          bat = base64.b64decode("QGVjaG8gb2ZmDQpjZCAvZCAiJX5kcDAiDQpweXRob24gLW0gcGlwIGluc3RhbGwgLXIgYW50aWdyYXZpdHlfdGVhbVxyZXF1aXJlbWVudHMudHh0IHx8IChlY2hvIEluc3RhbGUgbyBQeXRob24gZSB0ZW50ZSBkZSBub3ZvLiAmIHBhdXNlICYgZXhpdCAvYiAxKQ0KcG93ZXJzaGVsbCAtTm9Qcm9maWxlIC1Db21tYW5kICIkZD0nJX5kcDAnLlRyaW1FbmQoJ1wnKTsgJHA9W3N0cmluZ11bRW52aXJvbm1lbnRdOjpHZXRFbnZpcm9ubWVudFZhcmlhYmxlKCdQYXRoJywnVXNlcicpOyBpZigoJHAgLXNwbGl0ICc7JykgLW5vdGNvbnRhaW5zICRkKXtbRW52aXJvbm1lbnRdOjpTZXRFbnZpcm9ubWVudFZhcmlhYmxlKCdQYXRoJywoJHAuVHJpbUVuZCgnOycpKyc7JyskZCkuVHJpbVN0YXJ0KCc7JyksJ1VzZXInKX0iDQplY2hvIFByb250by4gRmVjaGUgbyB0ZXJtaW5hbCwgYWJyYSBvdXRybyBlIGRpZ2l0ZTogYWdlbnRzDQpwYXVzZQ0K")
+          card = base64.b64decode("ICAgICAgPCEtLSBBZ2VudHMgLS0+CiAgICAgIDxzZWN0aW9uIGNsYXNzPSJjYXJkIj4KICAgICAgICA8aDI+8J+kliBBZ2VudHMgKFBDKTwvaDI+CiAgICAgICAgPHAgY2xhc3M9Im1ldGEiPlRpbWUgZGUgYWdlbnRlcyBubyB0ZXJtaW5hbC4gUHJlY2lzYSBkZSBQeXRob24uIEV4dHJhaWEgbyBaSVAsIGFicmEgPHN0cm9uZz5pbnN0YWxhci1jb21hbmRvLmJhdDwvc3Ryb25nPiBlIGRlcG9pcyBkaWdpdGUgPHN0cm9uZz5hZ2VudHM8L3N0cm9uZz4uIFVzZSBhIHN1YSBwcsOzcHJpYSBjaGF2ZSBHZW1pbmkuPC9wPgogICAgICAgIDxhIGNsYXNzPSJidG4iIGhyZWY9ImFnZW50cy1wYy56aXAiIGRvd25sb2FkPuKshyBCYWl4YXIgQWdlbnRzPC9hPgogICAgICA8L3NlY3Rpb24+Cgo=").decode()
+          pathlib.Path("agents.cmd").write_bytes(cmd)
+          pathlib.Path("instalar-comando.bat").write_bytes(bat)
+
+          p = pathlib.Path("antigravity_team/team.py")
+          t = p.read_text(encoding="utf-8")
+          velho = 'val = os.environ.get(var, "").strip()'
+          if "_ler_env" not in t and velho in t:
+              t = t.replace(velho, velho + ' or _ler_env(var)', 1)
+              funcao = """def _ler_env(nome: str) -> str:
+              try:
+                  with open(".env", encoding="utf-8") as arquivo:
+                      for linha in arquivo:
+                          chave, _, valor = linha.partition("=")
+                          if chave.strip() == nome:
+                              return valor.strip()
+              except OSError:
+                  pass
+              return ""
+
+
+          """
+              t = t.replace("def get_api_key()", funcao + "def get_api_key()", 1)
+              p.write_text(t, encoding="utf-8")
+
+          with zipfile.ZipFile("site/agents-pc.zip", "w", zipfile.ZIP_DEFLATED) as z:
+              for f in ["agents.cmd", "instalar-comando.bat"] + [str(x) for x in pathlib.Path("antigravity_team").glob("*") if x.suffix in (".py", ".txt", ".md")]:
+                  z.write(f)
+
+          p = pathlib.Path("site/index.html")
+          t = p.read_text(encoding="utf-8")
+          if "<!-- Agents -->" not in t:
+              t, n = re.subn(r"^[ \t]*<!-- Windows -->", lambda m: card + m.group(0), t, count=1, flags=re.M)
+              if n != 1:
+                  raise SystemExit("Nao achei o lugar na pagina")
+              p.write_text(t, encoding="utf-8")
+          PY
+      - name: Salvar e publicar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add site desktop antigravity_team/team.py agents.cmd instalar-comando.bat
+          git diff --cached --quiet || git commit -m "Login, chave no PC e comando agents"
+          git push
+          gh workflow run pages-download.yml
+          gh workflow run windows-exe.yml
