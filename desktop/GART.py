@@ -52,7 +52,9 @@ except ImportError:
 
 VOZ_SAIDA_DISPONIVEL = VOZ_NEURAL_DISPONIVEL or VOZ_OFFLINE_DISPONIVEL
 
-GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
+from gart_chave import ler_chave, salvar_chave
+
+GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip() or ler_chave()
 
 
 class GartApp:
@@ -93,6 +95,8 @@ class GartApp:
             show="*",
             parent=self.root,
         ) or ""
+        if self.API_KEY and not os.getenv("GROQ_API_KEY"):
+            salvar_chave(self.API_KEY.strip())
         self.MODELO = "openai/gpt-oss-20b"
         self.client = None
         self._init_client()
@@ -540,6 +544,7 @@ class GartApp:
         if nova is None:
             return
         self.API_KEY = nova.strip()
+        salvar_chave(self.API_KEY)
         self._init_client()
         self.verificar_dependencias()
 

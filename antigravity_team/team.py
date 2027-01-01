@@ -28,11 +28,23 @@ from .models import (
 EventCallback = Callable[[TeamEvent], None]
 
 
+def _ler_env(nome: str) -> str:
+    try:
+        with open(".env", encoding="utf-8") as arquivo:
+            for linha in arquivo:
+                chave, _, valor = linha.partition("=")
+                if chave.strip() == nome:
+                    return valor.strip()
+    except OSError:
+        pass
+    return ""
+
+
 def get_api_key() -> str:
     """Return the configured API key from env or .env."""
     load_dotenv()
     for var in ("GEMINI_API_KEY", "GOOGLE_API_KEY", "VERTEX_API_KEY"):
-        val = os.environ.get(var, "").strip()
+        val = os.environ.get(var, "").strip() or _ler_env(var)
         if val:
             return val
     return ""

@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Arth: entrar</title>
+<style>
+:root{color-scheme:light dark;--bg:#eef0fb;--fg:#181540;--card:#fff;--line:#b9bde6}
+@media (prefers-color-scheme:dark){:root{--bg:#141232;--fg:#f1f2ff;--card:#201d4a;--line:#4b47a0}}
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--bg);color:var(--fg);font:16px system-ui,sans-serif}
+form{width:min(340px,88vw);display:grid;gap:12px}
+h1{margin:0 0 8px;font-size:2.4rem}
+input,button{font:inherit;padding:14px;border-radius:8px;border:2px solid var(--line)}
+input{background:var(--card);color:var(--fg)}
+button{background:#4338ca;border-color:#4338ca;color:#fff;font-weight:700;cursor:pointer}
+p{margin:0;min-height:1.4em}
+</style>
+</head>
+<body>
+<form id="f">
+<h1>Arth</h1>
+<label for="s">Senha para baixar o app</label>
+<input id="s" type="password" autocomplete="current-password" required autofocus>
+<button>Entrar</button>
+<p id="m" role="status"></p>
+</form>
+<script>
+const SAL="efa17f5a706d8997f528831483f5f6a8",HASH="26113ca11d92d35776b1b9093ea9b187d7c58f78f23bc02d6977c9dbfb54e917";
+const bytes=h=>new Uint8Array(h.match(/../g).map(x=>parseInt(x,16)));
+document.getElementById("f").addEventListener("submit",async e=>{
+  e.preventDefault();
+  const m=document.getElementById("m");
+  m.textContent="Conferindo...";
+  const k=await crypto.subtle.importKey("raw",new TextEncoder().encode(document.getElementById("s").value),"PBKDF2",false,["deriveBits"]);
+  const b=await crypto.subtle.deriveBits({name:"PBKDF2",hash:"SHA-256",salt:bytes(SAL),iterations:600000},k,256);
+  const x=[...new Uint8Array(b)].map(v=>v.toString(16).padStart(2,"0")).join("");
+  if(x===HASH){sessionStorage.setItem("arth_ok","1");location.replace("index.html");}
+  else m.textContent="Senha errada. Tente de novo.";
+});
+</script>
+</body>
+</html>

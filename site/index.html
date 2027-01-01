@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="pt-BR">
 <head>
+  <script>if(sessionStorage.getItem("arth_ok")!=="1")location.replace("login.html");</script>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>GART — Download Oficial</title>
@@ -347,6 +348,13 @@
         <span class="subhint">Download direto e imediato · sem login</span>
       </section>
 
+      <!-- Agents -->
+      <section class="card">
+        <h2>🤖 Agents (PC)</h2>
+        <p class="meta">Time de agentes no terminal. Precisa de Python. Extraia o ZIP, abra <strong>instalar-comando.bat</strong> e depois digite <strong>agents</strong>. Use a sua própria chave Gemini.</p>
+        <a class="btn" href="agents-pc.zip" download>⬇ Baixar Agents</a>
+      </section>
+
       <!-- Windows -->
       <section class="card">
         <div class="card-top">
@@ -440,9 +448,6 @@
         if (!data) return;
         if (data.android) {
           document.getElementById("android-ver").textContent = "v" + (data.android.version || "0.8.1");
-          document.getElementById("android-dl").href = data.android.downloadUrl;
-          document.getElementById("android-size").textContent = "Tamanho: " + (data.android.sizeMB || "~9 MB");
-          document.getElementById("android-date").textContent = fmtDate(data.android.updatedAt);
         }
         if (data.windows) {
           document.getElementById("win-ver").textContent = data.windows.version || "Desktop";
